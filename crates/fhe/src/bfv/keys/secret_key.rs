@@ -91,8 +91,8 @@ impl SecretKey {
         let mut c = Zeroizing::new(ct.c[0].clone());
         c.disallow_variable_time_computations();
 
-        for i in 1..ct.len() {
-            let mut cis = Zeroizing::new(ct.c[i].clone());
+        for ci in ct.c.iter().skip(1) {
+            let mut cis = Zeroizing::new(ci.clone());
             cis.disallow_variable_time_computations();
             *cis.as_mut() *= si.as_ref();
             *c.as_mut() += &cis;
