@@ -6,12 +6,12 @@ use zeroize::Zeroizing;
 use crate::bfv::{Ciphertext, Parameters, PublicKey, SecretKey};
 use crate::{Error, Result};
 
-use super::Aggregate;
+use super::{Aggregate, NoiseFlooding};
 
 /// A party's share in the public key switch protocol.
 ///
 /// Each party uses the `PublicKeySwitchShare` to generate their share of the
-/// new ciphertext and participate in the "Protocol 4: PubKeySwitch" protocol detailed in as detailed in [Multiparty BFV](https://eprint.iacr.org/2020/304.pdf) p7. Use the [`Aggregate`] impl to combine the shares into a [`Ciphertext`].
+/// new ciphertext and participate in the "Protocol 4: PubKeySwitch" protocol detailed in [Multiparty BFV](https://eprint.iacr.org/2020/304.pdf) p7. Use the [`Aggregate`] impl to combine the shares into a [`Ciphertext`].
 pub struct PublicKeySwitchShare {
     pub(crate) par: Parameters,
     /// The first component of the input ciphertext
@@ -26,11 +26,18 @@ impl PublicKeySwitchShare {
     /// 1. *Private input*: BFV secret key share
     /// 2. *Public input*: BFV output public key
     /// 3. *Public input*: Ciphertext
-    // 4. *Public input*: TODO: variance of the ciphertext noise
+    /// 4. *Public input*: Noise flooding, sized from a bound on the ciphertext
+    ///    noise
+    ///
+    /// The noise budget is checked for an output key held by a single party. If
+    /// `public_key` is a collective key, first check that
+    /// [`NoiseFlooding::public_key_switch_output_noise_bound`] succeeds for its
+    /// number of parties.
     pub fn new<R: RngCore + CryptoRng>(
         sk_share: &SecretKey,
         public_key: &PublicKey,
         ct: &Ciphertext,
+        flooding: &NoiseFlooding,
         rng: &mut R,
     ) -> Result<Self> {
         if sk_share.par != public_key.par {
@@ -54,6 +61,8 @@ impl PublicKeySwitchShare {
             }
             .into());
         }
+        flooding.validate_for(ct)?;
+        flooding.public_key_switch_output_noise_bound(1)?;
         let par = sk_share.par.clone();
 
         // Get appropriate context / level for the following computations
@@ -69,8 +78,9 @@ impl PublicKeySwitchShare {
         s.disallow_variable_time_computations();
 
         let u = Zeroizing::new(Poly::<Ntt>::small(ctx, par.inner.variance, rng)?);
-        // TODO this should be exponential in ciphertext noise!
-        let e0 = Zeroizing::new(Poly::<Ntt>::small(ctx, par.inner.variance, rng)?);
+        // Only e0 needs to flood the ciphertext noise. The noise from u and e1 is
+        // independent of the input ciphertext and of the secret key share.
+        let e0 = flooding.sample(rng)?;
         let e1 = Zeroizing::new(Poly::<Ntt>::small(ctx, par.inner.variance, rng)?);
 
         let mut h0 = pk_ct.c[0].clone();
@@ -128,10 +138,13 @@ mod tests {
 
     use crate::{
         bfv::{Encoding, Parameters, Plaintext, PublicKey, SecretKey},
-        mbfv::{AggregateIter, CommonRandomPoly, PublicKeyShare, PublicKeySwitchShare},
+        mbfv::{
+            AggregateIter, CommonRandomPoly, NoiseFlooding, PublicKeyShare, PublicKeySwitchShare,
+        },
     };
 
     const NUM_PARTIES: usize = 11;
+    const SECURITY: usize = NoiseFlooding::MIN_STATISTICAL_SECURITY;
 
     struct Party {
         sk_share: SecretKey,
@@ -142,10 +155,11 @@ mod tests {
     fn encrypt_keyswitch_decrypt() {
         let mut rng = rng();
         for par in [
-            Parameters::test_parameters(1, 16),
+            Parameters::test_parameters(2, 16),
             Parameters::test_parameters(6, 32),
         ] {
-            for level in 0..=par.max_level() {
+            // The 62-bit modulus of the last level cannot fit the flooding noise.
+            for level in 0..par.max_level() {
                 for _ in 0..20 {
                     let crp = CommonRandomPoly::new(&par, &mut rng).unwrap();
 
@@ -179,9 +193,22 @@ mod tests {
                     // Key switch ct1 to a new keypair
                     let sk_out = SecretKey::generate(&par, &mut rng);
                     let pk_out = PublicKey::from_secret_key(&sk_out, &mut rng);
+                    let bound =
+                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
+                            .unwrap();
+                    let flooding =
+                        NoiseFlooding::new(&par, level, NUM_PARTIES, &bound, SECURITY).unwrap();
                     let ct2 = parties
                         .iter()
-                        .map(|p| PublicKeySwitchShare::new(&p.sk_share, &pk_out, &ct1, &mut rng))
+                        .map(|p| {
+                            PublicKeySwitchShare::new(
+                                &p.sk_share,
+                                &pk_out,
+                                &ct1,
+                                &flooding,
+                                &mut rng,
+                            )
+                        })
                         .aggregate()
                         .unwrap();
 
@@ -200,9 +227,11 @@ mod tests {
         let pk = PublicKey::from_secret_key(&sk, &mut rng);
         let pt = Plaintext::encode(&params, &[3u64], Encoding::Polynomial).unwrap();
         let ct: crate::bfv::Ciphertext = sk.encrypt(&pt, &mut rng).unwrap();
-        assert!(PublicKeySwitchShare::new(&sk, &pk, &ct, &mut rng).is_ok());
+        let bound = NoiseFlooding::fresh_ciphertext_noise_bound(&params, 0, 1).unwrap();
+        let flooding = NoiseFlooding::new(&params, 0, 1, &bound, SECURITY).unwrap();
+        assert!(PublicKeySwitchShare::new(&sk, &pk, &ct, &flooding, &mut rng).is_ok());
         assert!(matches!(
-            PublicKeySwitchShare::new(&sk, &pk, &(ct.multiply(&ct).unwrap()), &mut rng),
+            PublicKeySwitchShare::new(&sk, &pk, &(ct.multiply(&ct).unwrap()), &flooding, &mut rng),
             Err(crate::Error::Ciphertext(
                 crate::error::CiphertextError::InvalidPolynomialCount { actual: 3, .. }
             ))
@@ -212,6 +241,7 @@ mod tests {
                 &sk,
                 &pk,
                 &crate::bfv::Ciphertext::invalid_empty(&params),
+                &flooding,
                 &mut rng
             )
             .is_err()

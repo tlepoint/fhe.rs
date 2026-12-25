@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use crate::bfv::{Ciphertext, Parameters, Plaintext, SecretKey};
 use crate::{Error, Result};
 
-use super::Aggregate;
+use super::{Aggregate, NoiseFlooding};
 
 /// A party's share in the secret key switch protocol.
 ///
@@ -34,11 +34,13 @@ impl SecretKeySwitchShare {
     /// 1. *Private input*: BFV input secret key share
     /// 2. *Private input*: BFV output secret key share
     /// 3. *Public input*: Input ciphertext to keyswitch
-    // 4. *Public input*: TODO: variance of the ciphertext noise
+    /// 4. *Public input*: Noise flooding, sized from a bound on the ciphertext
+    ///    noise
     pub fn new<R: RngCore + CryptoRng>(
         sk_input_share: &SecretKey,
         sk_output_share: &SecretKey,
         ct: Arc<Ciphertext>,
+        flooding: &NoiseFlooding,
         rng: &mut R,
     ) -> Result<Self> {
         if sk_input_share.par != sk_output_share.par {
@@ -62,6 +64,7 @@ impl SecretKeySwitchShare {
             }
             .into());
         }
+        flooding.validate_for(&ct)?;
 
         let par = sk_input_share.par.clone();
         let s_in = Zeroizing::new(
@@ -79,9 +82,8 @@ impl SecretKeySwitchShare {
             .into_ntt(),
         );
 
-        // Sample error
-        // TODO this should be exponential in ciphertext noise!
-        let e = Zeroizing::new(Poly::<Ntt>::small(ct.c[0].ctx(), par.inner.variance, rng)?);
+        // Sample error, exponentially larger than the ciphertext noise
+        let e = flooding.sample(rng)?;
 
         // Create h_i share
         let mut h_share = s_in.as_ref() - s_out.as_ref();
@@ -128,16 +130,19 @@ impl DecryptionShare {
     /// Participate in a new Decryption protocol.
     ///
     /// 1. *Private input*: BFV input secret key share
-    /// 3. *Public input*: Ciphertext to decrypt
-    // 4. *Public input*: TODO: variance of the ciphertext noise
+    /// 2. *Public input*: Ciphertext to decrypt
+    /// 3. *Public input*: Noise flooding, sized from a bound on the ciphertext
+    ///    noise
     pub fn new<R: RngCore + CryptoRng>(
         sk_input_share: &SecretKey,
         ct: &Arc<Ciphertext>,
+        flooding: &NoiseFlooding,
         rng: &mut R,
     ) -> Result<Self> {
         let par = &sk_input_share.par;
         let zero = SecretKey::new(vec![0; par.degree()], par);
-        let sks_share = SecretKeySwitchShare::new(sk_input_share, &zero, ct.clone(), rng)?;
+        let sks_share =
+            SecretKeySwitchShare::new(sk_input_share, &zero, ct.clone(), flooding, rng)?;
         Ok(DecryptionShare { sks_share })
     }
 }
@@ -194,12 +199,13 @@ mod tests {
     use crate::{
         bfv::{Encoding, Parameters, Plaintext, PublicKey, SecretKey},
         mbfv::{
-            Aggregate, AggregateIter, CommonRandomPoly, DecryptionShare, PublicKeyShare,
-            SecretKeySwitchShare,
+            Aggregate, AggregateIter, CommonRandomPoly, DecryptionShare, NoiseFlooding,
+            PublicKeyShare, SecretKeySwitchShare,
         },
     };
 
     const NUM_PARTIES: usize = 11;
+    const SECURITY: usize = NoiseFlooding::MIN_STATISTICAL_SECURITY;
 
     struct Party {
         sk_share: SecretKey,
@@ -210,10 +216,11 @@ mod tests {
     fn encrypt_decrypt() {
         let mut rng = rng();
         for par in [
-            Parameters::test_parameters(1, 16),
+            Parameters::test_parameters(2, 16),
             Parameters::test_parameters(6, 32),
         ] {
-            for level in 0..=par.max_level() {
+            // The 62-bit modulus of the last level cannot fit the flooding noise.
+            for level in 0..par.max_level() {
                 for _ in 0..20 {
                     let crp = CommonRandomPoly::new(&par, &mut rng).unwrap();
 
@@ -244,10 +251,16 @@ mod tests {
                     .unwrap();
                     let ct = Arc::new(public_key.encrypt(&pt1, &mut rng).unwrap());
 
+                    let bound =
+                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
+                            .unwrap();
+                    let flooding =
+                        NoiseFlooding::new(&par, level, NUM_PARTIES, &bound, SECURITY).unwrap();
+
                     // Parties perform a collective decryption
                     let decryption_shares = parties
                         .iter()
-                        .map(|p| DecryptionShare::new(&p.sk_share, &ct, &mut rng));
+                        .map(|p| DecryptionShare::new(&p.sk_share, &ct, &flooding, &mut rng));
                     let pt2 = Plaintext::from_shares(decryption_shares).unwrap();
 
                     assert_eq!(pt1.poly_ntt, pt2.poly_ntt);
@@ -260,10 +273,11 @@ mod tests {
     fn encrypt_keyswitch_decrypt() {
         let mut rng = rng();
         for par in [
-            Parameters::test_parameters(1, 16),
+            Parameters::test_parameters(3, 16),
             Parameters::test_parameters(6, 32),
         ] {
-            for level in 0..=par.max_level() {
+            // Flooding twice needs a modulus of at least three primes.
+            for level in 0..par.max_level() - 1 {
                 for _ in 0..20 {
                     let crp = CommonRandomPoly::new(&par, &mut rng).unwrap();
 
@@ -299,6 +313,11 @@ mod tests {
                             PublicKeyShare::new(&sk_share, crp.clone(), &mut rng).unwrap();
                         out_parties.push(Party { sk_share, pk_share })
                     }
+                    let bound =
+                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
+                            .unwrap();
+                    let flooding =
+                        NoiseFlooding::new(&par, level, NUM_PARTIES, &bound, SECURITY).unwrap();
                     let ct2 = parties
                         .iter()
                         .zip(out_parties.iter())
@@ -307,6 +326,7 @@ mod tests {
                                 &ip.sk_share,
                                 &op.sk_share,
                                 ct1.clone(),
+                                &flooding,
                                 &mut rng,
                             )
                         })
@@ -314,10 +334,19 @@ mod tests {
                         .unwrap();
                     let ct2 = Arc::new(ct2);
 
+                    // The second protocol must flood the noise added by the first
+                    let flooding = NoiseFlooding::new(
+                        &par,
+                        level,
+                        NUM_PARTIES,
+                        &flooding.output_noise_bound(),
+                        SECURITY,
+                    )
+                    .unwrap();
                     // The second set of parties then does a collective decryption
                     let pt2: Plaintext = out_parties
                         .iter()
-                        .map(|p| DecryptionShare::new(&p.sk_share, &ct2, &mut rng))
+                        .map(|p| DecryptionShare::new(&p.sk_share, &ct2, &flooding, &mut rng))
                         .aggregate()
                         .unwrap();
 
@@ -331,10 +360,11 @@ mod tests {
     fn collective_keys_enable_homomorphic_addition() {
         let mut rng = rng();
         for par in [
-            Parameters::test_parameters(1, 16),
+            Parameters::test_parameters(2, 16),
             Parameters::test_parameters(6, 32),
         ] {
-            for level in 0..=par.max_level() {
+            // The 62-bit modulus of the last level cannot fit the flooding noise.
+            for level in 0..par.max_level() {
                 for _ in 0..20 {
                     let crp = CommonRandomPoly::new(&par, &mut rng).unwrap();
 
@@ -371,10 +401,23 @@ mod tests {
                     // and add them together
                     let ct = Arc::new(ct_a.add(&ct_b).unwrap());
 
+                    // Adding ciphertexts adds their noise, plus a rounding error of one
+                    let bound =
+                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
+                            .unwrap();
+                    let flooding = NoiseFlooding::new(
+                        &par,
+                        level,
+                        NUM_PARTIES,
+                        &(bound * 2u32 + 1u32),
+                        SECURITY,
+                    )
+                    .unwrap();
+
                     // Parties perform a collective decryption
                     let pt: Plaintext = parties
                         .iter()
-                        .map(|p| DecryptionShare::new(&p.sk_share, &ct, &mut rng))
+                        .map(|p| DecryptionShare::new(&p.sk_share, &ct, &flooding, &mut rng))
                         .aggregate()
                         .unwrap();
 
