@@ -27,6 +27,7 @@ use vstd::prelude::*;
 
 /// The candidate stream of the original search: ChaCha8 seeded with zero.
 /// Retaining it keeps the selected roots, and hence the transform, unchanged.
+#[cfg_attr(verus_keep_ghost, verus::trusted)]
 pub(super) struct Seeded(ChaCha8Rng);
 
 verus! {
@@ -248,6 +249,7 @@ pub(super) trait Candidates: Sized {
 }
 
 #[cfg(verus_keep_ghost)]
+#[verus::trusted] // Opaque type declaration only; no contract is assumed.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub(super) struct SeededSpec(Seeded);
