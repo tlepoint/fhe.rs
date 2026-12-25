@@ -80,6 +80,7 @@ pub trait Backend: Sized {
 
 /// The production backend; its operations retain the existing library calls.
 #[derive(Debug, Clone)]
+#[cfg_attr(verus_keep_ghost, verus::trusted)]
 pub struct Runtime {
     distribution: Uniform<u64>,
     arch: pulp::Arch,
@@ -88,6 +89,7 @@ pub struct Runtime {
 verus! {
 
 #[cfg(verus_keep_ghost)]
+#[verus::trusted] // Opaque type declaration only; no contract is assumed.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct RuntimeSpec(Runtime);

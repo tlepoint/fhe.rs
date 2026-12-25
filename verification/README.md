@@ -92,15 +92,15 @@ It reuses the existing runtime primality contract.
 
 ## Run the proof
 
-Use the pinned [Verus 0.2026.10.04.426d8b0 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.10.04.426d8b0)
+Use the pinned [Verus 0.2026.12.20.7c69201 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.20.7c69201)
 and its required Rust toolchain:
 
 ```sh
-rustup toolchain install 1.98.1 --profile minimal
+rustup toolchain install 1.100.1 --profile minimal
 ```
 
 Download and unpack the release archive for your platform, following the
-[Verus installation instructions](https://github.com/verus-lang/verus/blob/426d8b01e7ffb910a36c15e1f870ff985bb61eef/INSTALL.md).
+[Verus installation instructions](https://github.com/verus-lang/verus/blob/7c69201dc9760da87be2306d74fc2f281a4fbf50/INSTALL.md).
 Add its directory to `PATH` so both `verus` and `cargo-verus` are available.
 Install `protoc` as for ordinary `fhe-math` builds. From the repository root:
 
@@ -125,8 +125,8 @@ layout locally, extract both `cargo package` archives into a temporary workspace
 and patch its `fhe-util` dependency to the extracted package, then run the same
 verification command there. This does not require files from the original checkout.
 
-The expected project results are `65 verified, 0 errors` for `fhe-util` and
-`306 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`305`
+The expected project results are `68 verified, 0 errors` for `fhe-util` and
+`310 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`309`
 elsewhere). Counts include proof lemmas, local assertions, and loops, not
 just API functions. The first run also checks the pinned `vstd` dependency.
 On x86 Linux, check both reducer implementations:
@@ -151,8 +151,14 @@ CPU dispatch, uniform sampling, cloning runtime state, and primality detection.
 `--no-cheating` checks the generic implementation; it does not verify that
 external implementation's compliance with its trait contracts.
 
-The current Cargo pin is `vstd = 0.0.0-2026-10-11-0230`, while the verifier
-release is from October 4. Both work together in the Cargo verification run.
+The opaque type specifications for `Runtime`, `Seeded`, and `prost::DecodeError`
+carry `#[verus::trusted]`, as do the two local types themselves, because
+`--no-cheating` requires it for opaque declarations. The attribute is on types
+only: they assume no contract, and every function in the verified code remains
+untrusted.
+
+The current Cargo pin is `vstd = 0.0.0-2026-12-20-0236`, from the same commit
+as the verifier release. Update both together.
 Rerun verification and Cargo checks when changing either pin. The verifier's
 compiler is separate from the library's Rust 1.91.1 MSRV.
 
