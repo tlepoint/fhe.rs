@@ -352,9 +352,9 @@ impl RnsScaler {
             }
 
             // Let's compute w = round(sum_theta_omega / 2^127). The sum is a
-            // two's complement value whose sign is its top bit: with k terms,
-            // its magnitude is below (k + 1) * 2^188, which exceeds 2^191 for
-            // large contexts but stays far below 2^255.
+            // two's complement value whose sign is its top bit. For n source
+            // moduli, both the terms above and v * theta_gamma stay below
+            // about n * 2^188, so the sum can exceed 2^191 but not 2^255.
             w_sign = (sum_theta_omega >> 255isize).as_u64();
 
             // Both rounding candidates are computed without branching on the
