@@ -17,7 +17,7 @@ mod plaintext;
 mod plaintext_chunks;
 mod rgsw_ciphertext;
 
-mod wire;
+pub(crate) mod wire;
 pub use ciphertext::Ciphertext;
 pub use encoding::Encoding;
 #[cfg(feature = "experimental-mbfv")]

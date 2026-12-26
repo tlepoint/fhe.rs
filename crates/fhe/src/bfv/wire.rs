@@ -30,6 +30,8 @@ enum Shape {
     Galois,
     Evaluation,
     Rgsw,
+    /// Any multiparty message: every polynomial is in field 1 or 2.
+    Multiparty,
 }
 
 /// Scan borrowed fields before prost allocates DTO vectors. Count all field
@@ -52,6 +54,12 @@ pub(crate) fn preflight(
         SerializedObject::RelinearizationKey => Shape::Relin,
         SerializedObject::EvaluationKey => Shape::Evaluation,
         SerializedObject::RgswCiphertext => Shape::Rgsw,
+        SerializedObject::CommonRandomPoly
+        | SerializedObject::PublicKeyShare
+        | SerializedObject::RelinKeyShare
+        | SerializedObject::PublicKeySwitchShare
+        | SerializedObject::SecretKeySwitchShare
+        | SerializedObject::DecryptionShare => Shape::Multiparty,
     };
     let mut budget = Budget {
         limits,
@@ -141,6 +149,7 @@ impl Budget<'_> {
                     (Shape::Ciphertext, 2) | (Shape::KeySwitch, 3) => {
                         seeded |= !data.is_empty();
                     }
+                    (Shape::Multiparty, 1 | 2) => self.charge(1)?,
                     (Shape::PublicKey, 1) => self.scan(data, Shape::Ciphertext)?,
                     (Shape::Relin | Shape::Galois, 1) | (Shape::Rgsw, 1 | 2) => {
                         self.scan(data, Shape::KeySwitch)?
@@ -171,7 +180,8 @@ impl Budget<'_> {
                 | Shape::Relin
                 | Shape::Galois
                 | Shape::Evaluation
-                | Shape::Rgsw => {}
+                | Shape::Rgsw
+                | Shape::Multiparty => {}
             }
         }
         if seeded {

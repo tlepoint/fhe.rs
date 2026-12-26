@@ -19,6 +19,23 @@
 //! [`NoiseFlooding`]. This only protects the secret keys if the caller supplies
 //! a correct bound on the ciphertext noise; read its documentation first.
 //!
+//! # Exchanging shares
+//!
+//! Shares, common random polynomials and the first-round relinearization
+//! aggregate have `to_bytes` and `from_bytes` methods. A serialized share only
+//! holds what its party computed. The public inputs of the protocol, such as
+//! the common random polynomial or the input ciphertext, are not repeated:
+//! `from_bytes` takes the receiver's own copy, so a sender cannot replace them.
+//!
+//! Decoding checks that the bytes are well formed for these inputs. It cannot
+//! detect that a sender used different ones, in which case the aggregated
+//! result is wrong. It does not authenticate the sender either. Applications
+//! must provide authenticated channels, and bind each message to a protocol
+//! session and to the kind of share it carries.
+//!
+//! Anyone holding every [`DecryptionShare`] and the ciphertext can recover the
+//! plaintext.
+//!
 //! The module is available only with the `experimental-mbfv` Cargo feature.
 
 mod aggregate;
@@ -29,6 +46,7 @@ mod public_key_switch;
 mod relin_key_gen;
 pub mod round;
 mod secret_key_switch;
+mod serialization;
 
 pub use aggregate::{Aggregate, AggregateIter};
 pub use crp::CommonRandomPoly;

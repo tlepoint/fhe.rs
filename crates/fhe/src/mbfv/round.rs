@@ -28,8 +28,19 @@ impl Round for R2 {
 }
 
 mod sealed {
-    pub trait Sealed {}
-    impl Sealed for super::R1 {}
-    impl Sealed for super::R1Aggregated {}
-    impl Sealed for super::R2 {}
+    use crate::proto::mbfv::RelinKeyShareRound;
+
+    pub trait Sealed {
+        /// Tag identifying the round in serialized shares.
+        const WIRE_ROUND: i32;
+    }
+    impl Sealed for super::R1 {
+        const WIRE_ROUND: i32 = RelinKeyShareRound::One as i32;
+    }
+    impl Sealed for super::R1Aggregated {
+        const WIRE_ROUND: i32 = RelinKeyShareRound::OneAggregated as i32;
+    }
+    impl Sealed for super::R2 {
+        const WIRE_ROUND: i32 = RelinKeyShareRound::Two as i32;
+    }
 }

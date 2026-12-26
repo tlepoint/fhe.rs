@@ -19,7 +19,7 @@ pub struct RelinKeyShare<R: Round = R1> {
     pub(crate) par: Parameters,
     pub(crate) h0: Box<[Poly<Ntt>]>,
     pub(crate) h1: Box<[Poly<Ntt>]>,
-    last_round: R::RelinDependency,
+    pub(crate) last_round: R::RelinDependency,
 }
 
 /// One party's state for a single execution of relinearization key generation.
@@ -151,7 +151,7 @@ impl RelinKeyGenerator<'_, '_, R2> {
 }
 
 impl<R: Round> RelinKeyShare<R> {
-    fn validate_for(&self, par: &Parameters) -> Result<()> {
+    pub(crate) fn validate_for(&self, par: &Parameters) -> Result<()> {
         let ctx = par.context_at_level(0)?;
         if !Parameters::compatible(&self.par, par)
             || self.h0.len() != ctx.moduli().len()
