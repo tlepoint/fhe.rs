@@ -1,6 +1,5 @@
 //! The production NTT butterflies, verified under explicit operand and twiddle
-//! bounds. Construction of the operator and the transform loops are separate
-//! proof obligations.
+//! bounds. The transform loops in `transform.rs` compose these contracts.
 
 #![cfg_attr(verus_keep_ghost, allow(unused_imports))]
 
@@ -193,6 +192,32 @@ impl NttOperator {
         debug_assert!(*y < 2 * p);
     }
 
+    /// Reduce a modulo p.
+    pub(super) const fn reduce3(&self, a: u64) -> (r: u64)
+        requires self.p_twice == 2 * self.p.value(), a < 4 * self.p.value(),
+        ensures r < self.p.value(), r as int == a as int % self.p.value() as int,
+    {
+        let p = self.p.as_u64();
+        debug_assert!(a < 4 * p);
+        let r = crate::zq::verified::reduce3(a, p, self.p_twice);
+        debug_assert!(r < p && r == a % p);
+        r
+    }
+
+    /// Reduce a modulo p in variable time.
+    ///
+    /// # Safety
+    /// Timing may reveal information about the operand.
+    pub(super) const unsafe fn reduce3_vt(&self, a: u64) -> (r: u64)
+        requires self.p_twice == 2 * self.p.value(), a < 4 * self.p.value(),
+        ensures r < self.p.value(), r as int == a as int % self.p.value() as int,
+    {
+        let p = self.p.as_u64();
+        debug_assert!(a < 4 * p);
+        let r = unsafe { crate::zq::verified::reduce3_vt(a, p, self.p_twice) };
+        debug_assert!(r < p && r == a % p);
+        r
+    }
 }
 
 }

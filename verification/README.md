@@ -56,6 +56,9 @@ prime has a primitive 2n-th root of unity and that the production search
 returns one. [`ntt/native/construction.rs`](../crates/fhe-math/src/ntt/native/construction.rs)
 proves the native `NttOperator::new`: exact success condition, both twiddle
 tables in bit-reversed order, every Shoup word, and the inverse of the size.
+[`ntt/native/transform.rs`](../crates/fhe-math/src/ntt/native/transform.rs)
+proves the transform loops: evaluation at the roots of `X^n + 1`, inversion,
+and negacyclic products.
 
 [`verified/center.rs`](../crates/fhe-math/src/zq/verified/center.rs) proves scalar
 and vector centering, including the signed range, congruence, and midpoint
@@ -132,7 +135,7 @@ and patch its `fhe-util` dependency to the extracted package, then run the same
 verification command there. This does not require files from the original checkout.
 
 The expected project results are `68 verified, 0 errors` for `fhe-util` and
-`412 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`411`
+`537 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`536`
 elsewhere). Counts include proof lemmas, local assertions, and loops, not
 just API functions. The first run also checks the pinned `vstd` dependency.
 On x86 Linux, check both reducer implementations:
@@ -377,8 +380,7 @@ Rust's `rem_euclid`, including at `i64::MIN`.
 The signed helper proves that the original signed shift and addition
 `((p as i128) << 64) + (a as i128)` fit in `i128`, remain nonnegative, and
 preserve the residue on conversion to `u128`. It never negates the input.
-The NTT helpers use the identity `(a mod (2*p)) mod p = a mod p`; the full
-NTT and construction of its `p_twice` field remain outside the proof.
+The NTT helpers use the identity `(a mod (2*p)) mod p = a mod p`.
 
 All six canonical vector loops are checked, including bounds, termination,
 length, element order, and canonical residues. In-place loops preserve the
@@ -499,11 +501,10 @@ each executable method separately. The shared Shoup quotient lemma also
 justifies the runtime debug check against `Modulus::shoup`.
 
 `NttOperator`'s actual private fields are visible to Verus, and normal builds
-call these same methods. The constructor now establishes these preconditions
-(see below), but derived cloning and the transform loops are not yet verified,
-so the butterflies still state the `p_twice`, operand, and Shoup requirements
-explicitly; there is no assumed NTT type invariant. These local proofs do not
-establish the correctness or constant-time machine code of a complete transform.
+call these same methods. The butterflies state the `p_twice`, operand, and
+Shoup requirements explicitly; the transform loops described below discharge
+them from the operator's type invariant. Constant-time machine code is outside
+these proofs.
 
 ### NTT eligibility and root order
 
@@ -603,11 +604,58 @@ specification for this use. The tables are stored as `Vec<u64>` instead of
 `Box<[u64]>`, as `vstd` does not specify `Vec::into_boxed_slice`; they are
 allocated with exact capacity.
 
-`valid()` is a predicate established by the constructor, not a type
-invariant: derived `Clone` has no specification, and the butterfly tests
-deliberately build operators with composite moduli and empty tables. These
-proofs do not cover the transform loops, the `tfhe-ntt` backend, or the
-selection between backends.
+`valid()` is the operator's type invariant, so verified code can rely on it
+for any operator. The constructor establishes it and the verified `Clone`
+preserves it, along with the modulus, size, and root. Only the butterfly unit
+tests, which are outside the proof, build operators that violate it.
+
+### NTT loops
+
+[`ntt/native/transform.rs`](../crates/fhe-math/src/ntt/native/transform.rs)
+proves the loops of all native transforms: ordinary, variable-time, and lazy.
+Both directions relate coefficients and values by one predicate:
+
+> `evaluations(c, v, root, p)`: for every `i`, `v[i]` is congruent modulo `p`
+> to the polynomial with coefficients `c` at `root^(2 bit_reverse(i) + 1)`.
+
+These points are the `n` roots of `X^n + 1` modulo `p`.
+
+| Transform | Input bound | Guarantee | Output bound |
+| --- | --- | --- | --- |
+| `forward`, `forward_vt` | `< 4p` | `evaluations(input, output)` | `< p` |
+| `forward_vt_lazy` | `< 4p` | `evaluations(input, output)` | `< 4p` |
+| `backward`, `backward_vt` | `< 2p` | `evaluations(output, input)` | `< p` |
+
+The algebra is in
+[`ntt/native/algebra.rs`](../crates/fhe-math/src/ntt/native/algebra.rs):
+
+1. The array splits into blocks, each read as a polynomial. The forward
+   invariant is that every evaluation point takes the same value on its block
+   as on the input. A butterfly stage reduces a block of `2l` coefficients
+   modulo `X^l - w` and `X^l + w`, and `x^l` is `w` or `-w` at the points of
+   the two halves. After the last stage each block is a single value.
+2. The backward invariant is that the block of length `l` around a point
+   evaluates to `l` times the corresponding input. An inverse stage doubles
+   both. The final multiplication by `size_inv` removes the factor `n`.
+3. Splitting the bit reversal of an index into its high and low parts matches
+   the stored twiddles with these points, and shows that the two transforms
+   use inverse twiddles for the same block.
+4. The points are distinct modulo `p`, so by the bound on polynomial roots
+   the values determine the coefficients.
+
+It follows that each transform undoes the other, and that transforming two
+polynomials, multiplying pointwise, and transforming back gives their product
+modulo `X^n + 1`. The `clients` function in `transform.rs` checks these three
+statements on the executable functions, starting from `NttOperator::new`.
+
+The loops index slices and use `split_at_mut`, both specified by `vstd`, so
+they need no unchecked accesses. Verus proves that every index is in bounds.
+
+**Pointer boundary:** `forward_vt`, `forward_vt_lazy`, and `backward_vt` take
+raw pointers. Their bodies only build a slice of `size` elements and call the
+verified loops, but the bodies and their callers are not verified. Callers
+outside the verified code must respect the input bounds above. The `tfhe-ntt`
+backend and the selection between backends are also outside the proof.
 
 ### Centering
 
@@ -1005,6 +1053,13 @@ size `2^20`, and check success against `supports_ntt` for moduli up to 4000:
 ```sh
 cargo test -p fhe-math ntt::roots
 cargo test -p fhe-math ntt::native::construction
+```
+
+Transform tests compare every variant with a direct evaluation of the input
+polynomial at each point, and check that the length mismatch panics remain:
+
+```sh
+cargo test -p fhe-math ntt::native::transform
 ```
 
 Subtraction and negation tests exhaust canonical operands for moduli 2 through

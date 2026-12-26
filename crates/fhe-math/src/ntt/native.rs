@@ -1,5 +1,4 @@
-// Expect indexing in this performance-critical NTT implementation.
-// The unsafe blocks already indicate this is performance-sensitive code.
+// Verus checks every index in the transform loops.
 #![expect(
     clippy::indexing_slicing,
     reason = "performance or example code relies on validated indices"
@@ -11,20 +10,24 @@ use crate::zq::Modulus;
 #[cfg(verus_keep_ghost)]
 use crate::zq::verified::valid_shoup;
 #[cfg(verus_keep_ghost)]
+use algebra::evaluations;
+#[cfg(verus_keep_ghost)]
 use construction::twiddle_table;
+#[cfg(verus_keep_ghost)]
+use transform::below;
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+mod algebra;
 mod butterflies;
 mod construction;
+mod transform;
 
 verus! {
 
 /// Number-Theoretic Transform operator.
-// The constructor establishes `valid`; derived cloning and the transform loops
-// are not verified yet, so butterfly contracts state what they require.
-#[verifier::allow(autoderive_clone_without_spec)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct NttOperator {
     p: Modulus,
     p_twice: u64,
@@ -35,6 +38,30 @@ pub struct NttOperator {
     zetas_inv_shoup: Vec<u64>,
     size_inv: u64,
     size_inv_shoup: u64,
+}
+
+impl Clone for NttOperator {
+    fn clone(&self) -> (r: Self)
+        ensures
+            r.spec_modulus() == self.spec_modulus(),
+            r.spec_size() == self.spec_size(),
+            r.root() == self.root(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        Self {
+            p: self.p.clone(),
+            p_twice: self.p_twice,
+            size: self.size,
+            omegas: self.omegas.clone(),
+            omegas_shoup: self.omegas_shoup.clone(),
+            zetas_inv: self.zetas_inv.clone(),
+            zetas_inv_shoup: self.zetas_inv_shoup.clone(),
+            size_inv: self.size_inv,
+            size_inv_shoup: self.size_inv_shoup,
+        }
+    }
 }
 
 impl NttOperator {
@@ -58,12 +85,14 @@ impl NttOperator {
         self.zetas_inv@[0] as int
     }
 
-    /// Everything the constructor establishes about an operator.
+    /// Everything the constructor establishes about an operator. As a type
+    /// invariant, it holds for every operator that verified code can obtain.
     ///
     /// With psi = `root()` and n = `spec_size()`, entry i of the forward table
     /// is psi^bit_reverse(i) and entry i of the inverse table is
     /// psi^-(bit_reverse(i) + 1), reversing the log2(n) low bits of i. Each
     /// entry is canonical and paired with its exact Shoup word.
+    #[verifier::type_invariant]
     pub closed spec fn valid(&self) -> bool {
         let p = self.p.value();
         let n = self.size as nat;
@@ -96,70 +125,41 @@ impl NttOperator {
     {
         self.p.as_u64()
     }
-}
 
-}
-
-impl NttOperator {
     /// Compute the forward NTT in place.
     /// Aborts if a is not of the size handled by the operator.
-    pub fn forward(&self, a: &mut [u64]) {
-        assert_eq!(a.len(), self.size, "NTT input length mismatch");
-
-        let mut l = self.size >> 1;
-        let mut k = 1;
-        while l > 0 {
-            for chunk in a.chunks_exact_mut(2 * l) {
-                let omega = self.omegas[k];
-                let omega_shoup = self.omegas_shoup[k];
-                k += 1;
-
-                let (left, right) = chunk.split_at_mut(l);
-                if l == 1 {
-                    // The last level should reduce the output
-                    self.butterfly(&mut left[0], &mut right[0], omega, omega_shoup);
-                    left[0] = self.reduce3(left[0]);
-                    right[0] = self.reduce3(right[0]);
-                } else {
-                    for (x, y) in left.iter_mut().zip(right.iter_mut()) {
-                        self.butterfly(x, y, omega, omega_shoup);
-                    }
-                }
-            }
-            l >>= 1;
-        }
+    pub fn forward(&self, a: &mut [u64])
+        requires
+            old(a)@.len() == self.spec_size(),
+            below(old(a)@, 4 * self.spec_modulus()),
+        ensures
+            below(final(a)@, self.spec_modulus() as int),
+            evaluations(old(a)@, final(a)@, self.root(), self.spec_modulus() as int),
+    {
+        assert!(a.len() == self.size, "NTT input length mismatch");
+        self.forward_loops::<false, true>(a);
     }
 
     /// Compute the backward NTT in place.
     /// Aborts if a is not of the size handled by the operator.
-    pub fn backward(&self, a: &mut [u64]) {
-        assert_eq!(a.len(), self.size, "NTT input length mismatch");
-
-        let mut k = 0;
-        let mut l = 1;
-
-        while l < self.size {
-            for chunk in a.chunks_exact_mut(2 * l) {
-                let zeta_inv = self.zetas_inv[k];
-                let zeta_inv_shoup = self.zetas_inv_shoup[k];
-                k += 1;
-
-                let (left, right) = chunk.split_at_mut(l);
-                if l == 1 {
-                    self.inv_butterfly(&mut left[0], &mut right[0], zeta_inv, zeta_inv_shoup);
-                } else {
-                    for (x, y) in left.iter_mut().zip(right.iter_mut()) {
-                        self.inv_butterfly(x, y, zeta_inv, zeta_inv_shoup);
-                    }
-                }
-            }
-            l <<= 1;
-        }
-
-        a.iter_mut()
-            .for_each(|ai| *ai = self.p.mul_shoup(*ai, self.size_inv, self.size_inv_shoup));
+    pub fn backward(&self, a: &mut [u64])
+        requires
+            old(a)@.len() == self.spec_size(),
+            below(old(a)@, 2 * self.spec_modulus()),
+        ensures
+            below(final(a)@, self.spec_modulus() as int),
+            evaluations(final(a)@, old(a)@, self.root(), self.spec_modulus() as int),
+    {
+        assert!(a.len() == self.size, "NTT input length mismatch");
+        self.backward_loops::<false>(a);
     }
+}
 
+}
+
+// Trusted boundary: the callers' pointers become the slices that the verified
+// loops transform.
+impl NttOperator {
     /// Compute the forward NTT in place in variable time in a lazily fashion.
     /// This means that the output coefficients may be up to 4 times the
     /// modulus.
@@ -169,49 +169,9 @@ impl NttOperator {
     /// This function is not constant time and its timing may reveal information
     /// about the value being reduced.
     pub(crate) unsafe fn forward_vt_lazy(&self, a_ptr: *mut u64) {
-        unsafe { self.forward_vt_impl::<false>(a_ptr) };
-    }
-
-    // CANONICAL is selected at compile time; the lazy path retains its range.
-    unsafe fn forward_vt_impl<const CANONICAL: bool>(&self, a_ptr: *mut u64) {
+        // SAFETY: the caller guarantees `size` elements.
         let a = unsafe { std::slice::from_raw_parts_mut(a_ptr, self.size) };
-
-        let mut l = self.size >> 1;
-        let mut m = 1;
-        let mut k = 1;
-        while l > 1 {
-            for i in 0..m {
-                let omega = unsafe { *self.omegas.get_unchecked(k) };
-                let omega_shoup = unsafe { *self.omegas_shoup.get_unchecked(k) };
-                k += 1;
-                let s = 2 * i * l;
-                for j in s..(s + l) {
-                    // SAFETY: j and j + l are distinct and in bounds because
-                    // j + l < s + 2 * l <= 2 * m * l = size.
-                    let [x, y] = unsafe { a.get_disjoint_unchecked_mut([j, j + l]) };
-                    unsafe { self.butterfly_vt(x, y, omega, omega_shoup) };
-                }
-            }
-            l >>= 1;
-            m <<= 1;
-        }
-
-        // The final stage has adjacent outputs and one twiddle per pair.
-        // Butterfly outputs are < 4p < 2^64, so the same two reductions as
-        // the former standalone pass yield canonical values without overflow.
-        for (([x, y], &omega), &omega_shoup) in a
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .zip(self.omegas[k..].iter())
-            .zip(self.omegas_shoup[k..].iter())
-        {
-            unsafe { self.butterfly_vt(x, y, omega, omega_shoup) };
-            if CANONICAL {
-                *x = unsafe { self.reduce3_vt(*x) };
-                *y = unsafe { self.reduce3_vt(*y) };
-            }
-        }
+        self.forward_loops::<true, false>(a);
     }
 
     /// Compute the forward NTT in place in variable time.
@@ -221,7 +181,9 @@ impl NttOperator {
     /// This function is not constant time and its timing may reveal information
     /// about the value being reduced.
     pub unsafe fn forward_vt(&self, a_ptr: *mut u64) {
-        unsafe { self.forward_vt_impl::<true>(a_ptr) };
+        // SAFETY: the caller guarantees `size` elements.
+        let a = unsafe { std::slice::from_raw_parts_mut(a_ptr, self.size) };
+        self.forward_loops::<true, true>(a);
     }
 
     /// Compute the backward NTT in place in variable time.
@@ -231,63 +193,9 @@ impl NttOperator {
     /// This function is not constant time and its timing may reveal information
     /// about the value being reduced.
     pub unsafe fn backward_vt(&self, a_ptr: *mut u64) {
+        // SAFETY: the caller guarantees `size` elements.
         let a = unsafe { std::slice::from_raw_parts_mut(a_ptr, self.size) };
-
-        let mut k = 0;
-        let mut m = self.size >> 1;
-        let mut l = 1;
-        while m > 0 {
-            for i in 0..m {
-                let s = 2 * i * l;
-                let zeta_inv = unsafe { *self.zetas_inv.get_unchecked(k) };
-                let zeta_inv_shoup = unsafe { *self.zetas_inv_shoup.get_unchecked(k) };
-                k += 1;
-                match l {
-                    1 => {
-                        // SAFETY: s and s + l are distinct (l > 0) and in-bounds
-                        // (s + l < 2 * m * l = size)
-                        let [x, y] = unsafe { a.get_disjoint_unchecked_mut([s, s + l]) };
-                        unsafe { self.inv_butterfly_vt(x, y, zeta_inv, zeta_inv_shoup) };
-                    }
-                    _ => {
-                        for j in s..(s + l) {
-                            // SAFETY: j and j + l are distinct (l > 0) and in-bounds
-                            // (j + l < s + 2 * l <= 2 * m * l = size)
-                            let [x, y] = unsafe { a.get_disjoint_unchecked_mut([j, j + l]) };
-                            unsafe { self.inv_butterfly_vt(x, y, zeta_inv, zeta_inv_shoup) };
-                        }
-                    }
-                }
-            }
-            l <<= 1;
-            m >>= 1;
-        }
-
-        for ai in a.iter_mut() {
-            *ai = self.p.mul_shoup(*ai, self.size_inv, self.size_inv_shoup);
-        }
-    }
-
-    /// Reduce a modulo p.
-    ///
-    /// Aborts if a >= 4 * p.
-    const fn reduce3(&self, a: u64) -> u64 {
-        debug_assert!(a < 4 * self.p.as_u64());
-
-        let r = crate::zq::verified::reduce3(a, self.p.as_u64(), self.p_twice);
-        debug_assert!(r < self.p.as_u64() && r == a % self.p.as_u64());
-        r
-    }
-
-    /// Reduce a modulo p in variable time.
-    ///
-    /// Aborts if a >= 4 * p.
-    const unsafe fn reduce3_vt(&self, a: u64) -> u64 {
-        debug_assert!(a < 4 * self.p.as_u64());
-
-        let r = unsafe { crate::zq::verified::reduce3_vt(a, self.p.as_u64(), self.p_twice) };
-        debug_assert!(r < self.p.as_u64() && r == a % self.p.as_u64());
-        r
+        self.backward_loops::<true>(a);
     }
 }
 
