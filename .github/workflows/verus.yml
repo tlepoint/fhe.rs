@@ -27,7 +27,7 @@ jobs:
       - name: Install Verus Rust toolchain
         uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master
         with:
-          toolchain: '1.98.1'
+          toolchain: '1.100.1'
       - name: Install protoc
         run: |
           sudo apt-get update
@@ -38,8 +38,8 @@ jobs:
         run: |
           curl --fail --silent --show-error --location --retry 3 \
             --output verus.zip \
-            https://github.com/verus-lang/verus/releases/download/release/0.2026.10.04.426d8b0/verus-0.2026.10.04.426d8b0-x86-linux.zip
-          echo '624018662868563a7bec0dd07be5e4dd0c3d61124b4b55105765884bf2d4d1a0  verus.zip' | sha256sum -c -
+            https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip
+          echo 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  verus.zip' | sha256sum -c -
           unzip -q verus.zip
           echo "$PWD/verus-x86-linux" >> "$GITHUB_PATH"
       - name: Verify crate contracts (fallback)

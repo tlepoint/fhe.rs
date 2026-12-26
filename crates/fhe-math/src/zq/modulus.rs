@@ -28,15 +28,17 @@ verus! {
 pub struct ErrorSpec(Error);
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
-#[verifier::external_body]
 pub struct DecodeLimitErrorSpec(fhe_util::DecodeLimitError);
 #[cfg(verus_keep_ghost)]
+#[verus::trusted] // Opaque type declaration only; no contract is assumed.
 #[verifier::external_type_specification]
 #[verifier::external_body]
+pub struct ProstDecodeErrorSpec(prost::DecodeError);
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
 pub struct PolynomialSerializationErrorSpec(crate::error::PolynomialSerializationError);
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
-#[verifier::external_body]
 pub struct RepresentationSpec(crate::rq::Representation);
 
 /// Arithmetic state and the external runtime services it depends on.

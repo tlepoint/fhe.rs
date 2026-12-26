@@ -17,30 +17,30 @@ unused_must_use = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [workspace.dependencies]
-clap = { version = "^4.6.7", features = ["derive"] }
+clap = { version = "^4.6.10", features = ["derive"] }
 tfhe-ntt = "^0.7.1"
-console = "^0.16.6"
+console = "^0.16.8"
 criterion = "^0.8.2"
 doc-comment = "^0.3.4"
-env_logger = "^0.11.11"
+env_logger = "^0.11.13"
 ethnum = "^1.5.3"
 indicatif = "^0.18.6"
-itertools = "^0.15.0"
+itertools = "^0.16.0"
 log = "^0.4.33"
 ndarray = "^0.17.2"
 num-bigint = "^0.5.1"
 num-bigint-dig = "^0.9.1"
 num-traits = "^0.2.19"
 proptest = "^1.12.0"
-prost = "^0.14.4"
-prost-build = "^0.14.4"
+prost = "^0.14.6"
+prost-build = "^0.14.6"
 pulp = "^0.22.3"
-rand = "^0.10.3"
-rand_chacha = "^0.10.0"
-sha2 = "^0.11.1"
-thiserror = "^2.0.21"
-vstd = { version = "=0.0.0-2026-10-11-0230", default-features = false, features = ["std"] }
-zeroize = "^1.9.1"
+rand = "^0.10.5"
+rand_chacha = "^0.10.1"
+sha2 = "^0.11.2"
+thiserror = "^2.0.24"
+vstd = { version = "=0.0.0-2026-12-20-0236", default-features = false, features = ["std"] }
+zeroize = "^1.9.2"
 zeroize_derive = "^1.5.0"
 
 [workspace.lints.clippy]

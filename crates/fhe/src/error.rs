@@ -88,6 +88,7 @@ pub enum ParameterSource {
     KeySwitchingKey,
     RelinearizationKey,
     MultiplicationPlan,
+    NoiseFlooding,
 }
 
 /// Ciphertext validation failures.
@@ -242,6 +243,14 @@ pub enum MultipartyError {
 
     #[error("Round-two shares depend on different first-round aggregations")]
     RoundOneAggregationMismatch,
+
+    #[error("Statistical security of {actual} bits is below the minimum of {minimum} bits")]
+    InsufficientStatisticalSecurity { actual: usize, minimum: usize },
+
+    #[error(
+        "Flooding noise needs {noise_bits} bits, but the ciphertext modulus only permits {maximum_bits}"
+    )]
+    FloodingNoiseTooLarge { noise_bits: u64, maximum_bits: u64 },
 }
 
 /// Separate enum for errors arising from serialization.
