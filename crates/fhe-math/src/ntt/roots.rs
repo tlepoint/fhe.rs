@@ -36,7 +36,7 @@ verus! {
 const SEEDED_ATTEMPTS: usize = 100;
 
 /// Horner evaluation of a polynomial, leading coefficient first.
-spec fn eval(c: Seq<int>, x: int) -> int
+pub(super) open spec fn eval(c: Seq<int>, x: int) -> int
     decreases c.len(),
 {
     if c.len() == 0 { 0 } else { eval(c.drop_last(), x) * x + c.last() }
@@ -76,7 +76,7 @@ proof fn factor(c: Seq<int>, r: int, x: int)
 
 /// A nonzero factor of absolute value below a prime p can be cancelled from a
 /// product divisible by p.
-proof fn zero_product(a: int, b: int, p: int)
+pub(super) proof fn zero_product(a: int, b: int, p: int)
     requires prime(p), -p < a < p, a != 0, (a * b) % p == 0,
     ensures b % p == 0,
 {
@@ -95,7 +95,7 @@ proof fn zero_product(a: int, b: int, p: int)
 
 /// Lagrange's bound on polynomial roots modulo a prime: a polynomial with
 /// more distinct roots than its degree has a leading coefficient divisible by p.
-proof fn leading_coefficient_vanishes(c: Seq<int>, roots: Seq<int>, p: int)
+pub(super) proof fn leading_coefficient_vanishes(c: Seq<int>, roots: Seq<int>, p: int)
     requires
         prime(p),
         c.len() >= 1,

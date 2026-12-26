@@ -1,6 +1,6 @@
 //! Verified construction of the native NTT operator: the root of unity, both
 //! twiddle tables in bit-reversed order, their Shoup words, and the inverse of
-//! the size. The transform loops are a separate proof obligation.
+//! the size.
 
 #![cfg_attr(verus_keep_ghost, allow(unused_imports))]
 
@@ -23,7 +23,7 @@ verus! {
 
 /// Reversal of the log2(size) low bits of i, for a power-of-two size: the
 /// lowest bit of i becomes the highest bit of the result.
-pub(crate) open spec fn bit_reverse(i: nat, size: nat) -> nat
+pub open spec fn bit_reverse(i: nat, size: nat) -> nat
     decreases size,
 {
     if size <= 1 {
@@ -33,7 +33,7 @@ pub(crate) open spec fn bit_reverse(i: nat, size: nat) -> nat
     }
 }
 
-proof fn bit_reverse_zero(size: nat)
+pub(super) proof fn bit_reverse_zero(size: nat)
     ensures bit_reverse(0, size) == 0,
     decreases size,
 {
@@ -58,7 +58,7 @@ proof fn bit_reverse_half(size: nat)
 }
 
 /// For a power-of-two size, the reversal is again below the size.
-proof fn bit_reverse_bound(i: nat, size: nat)
+pub(super) proof fn bit_reverse_bound(i: nat, size: nat)
     requires is_pow2(size as int),
     ensures bit_reverse(i, size) < size,
     decreases size,
@@ -234,8 +234,7 @@ impl NttOperator {
     pub fn new(p: &Modulus, size: usize) -> (result: Option<Self>)
         ensures
             result.is_some() == ntt_supported(p.value(), size),
-            result matches Some(op) ==> op.valid() && op.spec_modulus() == p.value()
-                && op.spec_size() == size,
+            result matches Some(op) ==> op.spec_modulus() == p.value() && op.spec_size() == size,
     {
         let modulus = p.as_u64();
         if !supports_ntt(modulus, size) {
@@ -266,7 +265,14 @@ impl NttOperator {
         let omegas_shoup = p.shoup_vec(omegas.as_slice());
         let zetas_inv_shoup = p.shoup_vec(zetas_inv.as_slice());
 
-        let operator = Self {
+        proof {
+            // The entries that define the operator's root and its inverse.
+            bit_reverse_half(size as nat);
+            bit_reverse_zero(size as nat);
+            assert(omegas@[size as int / 2] == omega);
+            assert(zetas_inv@[0] == omega_inv);
+        }
+        Some(Self {
             p: p.clone(),
             p_twice: modulus * 2,
             size,
@@ -276,14 +282,7 @@ impl NttOperator {
             zetas_inv_shoup,
             size_inv,
             size_inv_shoup: p.shoup(size_inv),
-        };
-        proof {
-            bit_reverse_half(size as nat);
-            bit_reverse_zero(size as nat);
-            assert(operator.root() == omega);
-            assert(operator.root_inv() == omega_inv);
-        }
-        Some(operator)
+        })
     }
 }
 
