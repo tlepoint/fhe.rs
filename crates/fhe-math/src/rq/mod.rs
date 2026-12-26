@@ -226,6 +226,16 @@ impl<R: RepresentationTag> Poly<R> {
         !self.has_lazy_coefficients
     }
 
+    /// Lazy coefficients can reach four times the modulus. Only
+    /// multiplication by an NttShoup polynomial accepts that range; elsewhere
+    /// they would silently give wrong results.
+    fn assert_canonical(&self) {
+        assert!(
+            !self.has_lazy_coefficients,
+            "lazy coefficients can only be multiplied by an NttShoup polynomial"
+        );
+    }
+
     /// Creates a polynomial holding the constant 0.
     #[must_use]
     pub fn zero(ctx: &Arc<Context>) -> Self {
@@ -385,10 +395,14 @@ impl<R: RepresentationTag> Poly<R> {
     /// In PowerBasis representation, i can be any integer that is not a
     /// multiple of 2 * degree. In Ntt and NttShoup representation, i can be any
     /// odd integer that is not a multiple of 2 * degree.
+    ///
+    /// # Panics
+    /// Panics if the coefficients are lazy.
     pub fn substitute(&self, i: &SubstitutionExponent) -> Result<Poly<R>> {
         if self.ctx != i.ctx {
             return Err(Error::PolynomialContextMismatch);
         }
+        self.assert_canonical();
         let mut q = Poly::<R>::zero(&self.ctx);
         if self.allow_variable_time_computations {
             q.allow_variable_time_computations(fhe_util::VariableTime::new(
@@ -580,13 +594,17 @@ impl Poly<PowerBasis> {
 
 impl Poly<Ntt> {
     /// Borrowed conversion to PowerBasis.
+    ///
+    /// # Panics
+    /// Panics if the coefficients are lazy.
     #[must_use]
     pub fn to_power_basis(&self) -> Poly<PowerBasis> {
         self.clone().into_power_basis()
     }
 
     /// Create a polynomial which can only be multiplied by a polynomial in
-    /// NttShoup representation. All other operations may panic.
+    /// NttShoup representation. Other operations and conversions panic or
+    /// return an error.
     ///
     /// Passing [`fhe_util::VariableTime`] asserts that the coefficients are
     /// public. Classifying secret coefficients as public may expose them
@@ -618,15 +636,23 @@ impl Poly<Ntt> {
     }
 
     /// Convert into PowerBasis representation.
+    ///
+    /// # Panics
+    /// Panics if the coefficients are lazy.
     #[must_use]
     pub fn into_power_basis(mut self) -> Poly<PowerBasis> {
+        self.assert_canonical();
         self.ntt_backward();
         Poly::from_parts(self)
     }
 
     /// Convert into NttShoup representation.
+    ///
+    /// # Panics
+    /// Panics if the coefficients are lazy.
     #[must_use]
     pub fn into_ntt_shoup(mut self) -> Poly<NttShoup> {
+        self.assert_canonical();
         self.compute_coefficients_shoup();
         Poly::from_parts(self)
     }
@@ -698,6 +724,9 @@ impl<R: ScaleRepresentation> Poly<R> {
     }
 
     /// Scale a polynomial using a scaler.
+    ///
+    /// # Panics
+    /// Panics if the coefficients are lazy.
     pub fn scale(&self, scaler: &Scaler) -> Result<Poly<R>> {
         scaler.scale(self)
     }
@@ -963,6 +992,48 @@ mod tests {
         unsafe { ctx.ops[0].forward_vt_lazy(expected.as_mut_ptr()) };
         assert_eq!(poly.coefficients().as_slice().unwrap(), expected);
 
+        Ok(())
+    }
+
+    #[test]
+    fn lazy_coefficients_only_support_multiplication() -> Result<(), Box<dyn Error>> {
+        let ctx = Arc::new(Context::new(&MODULI[..2], 16)?);
+        let lazy =
+            Poly::<Ntt>::create_constant_ntt_polynomial_with_lazy_coefficients_and_variable_time(
+                &[1; 16],
+                &ctx,
+                fhe_util::VariableTime::new(fhe_util::PublicData::assert_public()),
+            );
+        let exponent = SubstitutionExponent::new(&ctx, 3)?;
+        let scaler = crate::rq::Scaler::new(&ctx, &ctx, crate::rns::ScalingFactor::one())?;
+
+        type Operation<'a> = (&'a str, Box<dyn Fn() + 'a>);
+        let operations: [Operation<'_>; 5] = [
+            ("power basis", Box::new(|| drop(lazy.to_power_basis()))),
+            ("shoup", Box::new(|| drop(lazy.clone().into_ntt_shoup()))),
+            ("substitute", Box::new(|| drop(lazy.substitute(&exponent)))),
+            ("scale", Box::new(|| drop(lazy.scale(&scaler)))),
+            ("switch down", Box::new(|| drop(lazy.clone().switch_down()))),
+        ];
+        for (name, operation) in operations {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+            let panic = result.err();
+            let message = panic
+                .as_ref()
+                .and_then(|panic| panic.downcast_ref::<&str>().copied())
+                .unwrap_or_default();
+            assert!(
+                message.starts_with("lazy coefficients"),
+                "{name}: {message}"
+            );
+        }
+
+        // Multiplication reduces them, and the product is canonical.
+        let factor = Poly::<PowerBasis>::random(&ctx, &mut rand::rng()).into_ntt_shoup();
+        let mut product = lazy.clone();
+        product *= &factor;
+        assert!(product.is_canonical());
+        let _ = product.into_power_basis();
         Ok(())
     }
 

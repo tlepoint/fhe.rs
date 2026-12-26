@@ -61,6 +61,7 @@ impl Scaler {
         if p.ctx != self.from {
             Err(Error::PolynomialContextMismatch)
         } else {
+            p.assert_canonical();
             let mut new_coefficients = Array2::<u64>::zeros((self.to.q.len(), self.to.degree));
 
             if self.number_common_moduli > 0 {
