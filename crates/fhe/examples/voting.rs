@@ -14,7 +14,7 @@ use std::{env, error::Error, process::exit, sync::Arc};
 use console::style;
 use fhe::{
     bfv::{self, Ciphertext, Encoding, Plaintext, PublicKey, SecretKey},
-    mbfv::{AggregateIter, CommonRandomPoly, DecryptionShare, PublicKeyShare},
+    mbfv::{AggregateIter, CommonRandomPoly, DecryptionShare, NoiseFlooding, PublicKeyShare},
 };
 
 use rand::{
@@ -151,10 +151,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     // perform a collective decryption. If instead the result of the computation
     // should be kept private, the parties could collectively perform a
     // keyswitch to a different public key.
+    //
+    // The parties first agree on the noise that hides the noise of the tally, which
+    // is at most the sum of the noise of each vote and of one rounding error per
+    // addition. This fails if there are too many voters or parties for the
+    // parameters.
+    let vote_noise = NoiseFlooding::fresh_ciphertext_noise_bound(&params, 0, num_parties)?;
+    let flooding = NoiseFlooding::new(
+        &params,
+        0,
+        num_parties,
+        &((vote_noise + 1u32) * num_voters),
+        NoiseFlooding::MIN_STATISTICAL_SECURITY,
+    )?;
     let mut decryption_shares = Vec::with_capacity(num_parties);
     let mut _i = 0;
     timeit_n!("Decryption (per party)", num_parties as u32, {
-        let sh = DecryptionShare::new(&parties[_i].sk_share, &tally, &mut rng)?;
+        let sh = DecryptionShare::new(&parties[_i].sk_share, &tally, &flooding, &mut rng)?;
         decryption_shares.push(sh);
         _i += 1;
     });

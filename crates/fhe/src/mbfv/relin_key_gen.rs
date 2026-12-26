@@ -432,8 +432,8 @@ mod tests {
             evaluation::{MultiplicationPlan, RelinearizationKey},
         },
         mbfv::{
-            Aggregate as _, AggregateIter, CommonRandomPoly, DecryptionShare, PublicKeyShare,
-            RelinKeyGenerator,
+            Aggregate as _, AggregateIter, CommonRandomPoly, DecryptionShare, NoiseFlooding,
+            PublicKeyShare, RelinKeyGenerator,
         },
     };
 
@@ -507,10 +507,35 @@ mod tests {
                 let ct = Arc::new(multiplicator.multiply(&ct1, &ct2).unwrap());
                 assert_eq!(ct.len(), 2);
 
+                // Modulus switching leaves little more than its rounding error,
+                // which 40 bits comfortably bound.
+                let mut coeffs = vec![0i64; par.degree()];
+                for sk in &party_sks {
+                    coeffs
+                        .iter_mut()
+                        .zip(sk.coeffs.iter())
+                        .for_each(|(a, b)| *a += b);
+                }
+                let noise = SecretKey::new(coeffs, &par)
+                    .measure_noise_vartime(
+                        &ct,
+                        crate::SecretDependentDiagnostics::acknowledge_leakage(),
+                    )
+                    .unwrap();
+                assert!(noise <= 40);
+                let flooding = NoiseFlooding::new(
+                    &par,
+                    ct.level(),
+                    NUM_PARTIES,
+                    &(num_bigint::BigUint::from(1u32) << 40),
+                    NoiseFlooding::MIN_STATISTICAL_SECURITY,
+                )
+                .unwrap();
+
                 // Parties perform a collective decryption
                 let pt: Plaintext = party_sks
                     .iter()
-                    .map(|s| DecryptionShare::new(s, &ct, &mut rng))
+                    .map(|s| DecryptionShare::new(s, &ct, &flooding, &mut rng))
                     .aggregate()
                     .unwrap();
 
