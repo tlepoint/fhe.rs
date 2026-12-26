@@ -90,6 +90,12 @@ serialized lengths, and encoding/decoding round trips.
 termination, maximality, and the exact absence of eligible primes on `None`.
 It reuses the existing runtime primality contract.
 
+[`rns/scaler/kernel.rs`](../crates/fhe-math/src/rns/scaler/kernel.rs) proves the
+integer kernel of `RnsScaler::scale`, on the 256-bit accumulator verified in
+[`wide.rs`](../crates/fhe-math/src/rns/scaler/wide.rs).
+[`accuracy.rs`](../crates/fhe-math/src/rns/scaler/accuracy.rs) bounds the distance
+between its result and exact rational scaling.
+
 ## Run the proof
 
 Use the pinned [Verus 0.2026.12.20.7c69201 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.20.7c69201)
@@ -126,7 +132,7 @@ and patch its `fhe-util` dependency to the extracted package, then run the same
 verification command there. This does not require files from the original checkout.
 
 The expected project results are `68 verified, 0 errors` for `fhe-util` and
-`310 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`309`
+`412 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`411`
 elsewhere). Counts include proof lemmas, local assertions, and loops, not
 just API functions. The first run also checks the pinned `vstd` dependency.
 On x86 Linux, check both reducer implementations:
@@ -723,6 +729,43 @@ contracts, as with the other allocating kernels. The `CryptoRng` bound and
 `rand`'s existing sampling algorithm are retained. Seeded compatibility tests
 check identical values and RNG consumption against the previous iterator
 implementation, including rejection and empty outputs.
+
+### RNS scaling
+
+`RnsScaler::scale` maps the residues `r_i` of an integer modulo `q` to residues of
+that integer times `num / den`. The kernel uses precomputed integers: residues of
+`omega_i` and `gamma`, and fixed-point fractions `theta_garner_i`, `theta_i` and
+`theta_gamma`. For at most `2^32 - 1` source moduli and arbitrary `u64` inputs, the
+three kernel functions prove:
+
+* `garner_quotient` returns `v = round(sum r_i * theta_garner_i / 2^shift)`;
+* `rounding_correction` returns
+  `w = round((sum r_i * theta_i - v * theta_gamma) / 2^127)`, with its sign;
+* `scaled_residue` returns `(sum r_i * omega_i - v * gamma + w) mod q_j`.
+
+Rounding is to the nearest integer, with ties toward plus infinity. The contracts
+include the absence of overflow: the signed sum stays below `2^255`, so its top
+bit is its sign. An earlier version tested bits 191 and up, which a positive sum
+could reach with nine or more 62-bit moduli.
+
+`scaling_accuracy` interprets these integers. Let `x = sum r_i * garner_i - v * q`,
+which is congruent to the input's lift, and `y = sum r_i * omega_i - v * gamma + w`.
+If the constants are the correctly rounded ones, then
+
+* `|x| <= q * (1/2 + sum r_i / 2^(shift + 1))`, so `x` is the centered
+  representative, up to inputs extremely close to `q / 2`;
+* `|y - x * num / den| <= 1/2 + (sum r_i + v) / 2^127`, so `y` is a nearest integer
+  unless the exact value is extremely close to a tie.
+
+`sparse_sum` shows that omitting zero fractions does not change the sum, and
+`residue_of_scaled` that the kernel outputs the residue of `y`.
+
+**Boundary:** the constructor computes the constants with `BigUint` and is not
+verified, nor is the short loop in `scale_inner` that passes them to the kernel.
+The test `constants_satisfy_the_proof_assumptions` checks the kernel's and the
+theorem's assumptions on them for several contexts and factors. Reading an
+`ndarray` view is a trusted contract (`Residues`). These proofs do not cover
+`RnsContext`, polynomial scaling, or constant-time machine code.
 
 ### Proof boundary
 

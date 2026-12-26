@@ -23,7 +23,6 @@ tfhe-ntt = ["dep:tfhe-ntt"]
 [dependencies]
 fhe-util = { version = "=0.1.2", path = "../fhe-util" }
 
-ethnum.workspace = true
 tfhe-ntt = { workspace = true, optional = true }
 itertools.workspace = true
 ndarray.workspace = true
