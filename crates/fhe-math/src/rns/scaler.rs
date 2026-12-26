@@ -351,11 +351,11 @@ impl RnsScaler {
                 }
             }
 
-            // Let's compute w = round(sum_theta_omega / 2^(192)).
-            let sign_bits = (sum_theta_omega >> 191isize).as_u128();
-            // Branch-free nonzero test of the upper bits, preserving the
-            // existing signed rounding convention.
-            w_sign = ((sign_bits | sign_bits.wrapping_neg()) >> 127) as u64;
+            // Let's compute w = round(sum_theta_omega / 2^127). The sum is a
+            // two's complement value whose sign is its top bit. For n source
+            // moduli, both the terms above and v * theta_gamma stay below
+            // about n * 2^188, so the sum can exceed 2^191 but not 2^255.
+            w_sign = (sum_theta_omega >> 255isize).as_u64();
 
             // Both rounding candidates are computed without branching on the
             // secret-dependent sign. Wrapping handles the unused candidate.
@@ -640,6 +640,61 @@ mod tests {
                     exact_scaled_residues(x, &from, &to, &numerator, denominator),
                     "num={num}, x={x}"
                 );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rounding_correction_keeps_its_sign_for_many_large_moduli() -> Result<(), Box<dyn Error>> {
+        use rand::{RngExt, SeedableRng};
+
+        // With at least nine 62-bit moduli, the scaled rounding correction can
+        // exceed 2^191. It must not be mistaken for a negative value.
+        let mut primes = vec![];
+        let mut upper_bound = 1 << 62;
+        while primes.len() < 28 {
+            upper_bound = crate::zq::primes::generate_prime(62, 16, upper_bound).unwrap();
+            primes.push(upper_bound);
+        }
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0);
+
+        for count in [8, 9, 10, 28] {
+            let ctx = Arc::new(RnsContext::new(&primes[..count])?);
+            let q = ctx.modulus();
+            for positive in [true, false] {
+                // Choose the numerator so that every garner_i * numerator / q
+                // has a fractional part next to 1/2, all with the same sign.
+                let numerator_rests: Vec<u64> = primes[..count]
+                    .iter()
+                    .map(|qi| {
+                        let half = if positive { qi / 2 } else { qi / 2 + 1 };
+                        ((q / qi) % qi * half % qi).to_u64().unwrap()
+                    })
+                    .collect();
+                let numerator = ctx.lift(numerator_rests.as_slice().into());
+                let scaler = RnsScaler::new(&ctx, &ctx, ScalingFactor::new(&numerator, q));
+                assert_eq!(scaler.theta_omega.len(), count);
+                assert!(scaler.theta_omega.iter().all(|t| t.negative != positive));
+
+                let mut inputs = vec![
+                    primes[..count].iter().map(|qi| qi - 1).collect::<Vec<_>>(),
+                    primes[..count].iter().map(|qi| qi - qi / 10).collect(),
+                ];
+                inputs.extend((0..100).map(|_| {
+                    primes[..count]
+                        .iter()
+                        .map(|qi| rng.random_range(0..*qi))
+                        .collect()
+                }));
+                for rests in inputs {
+                    let x = ctx.lift(rests.as_slice().into());
+                    assert_eq!(
+                        scaler.scale_new(rests.as_slice().into(), count),
+                        exact_scaled_residues(&x, &ctx, &ctx, &numerator, q),
+                        "moduli={count}, positive={positive}"
+                    );
+                }
             }
         }
         Ok(())
