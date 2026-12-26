@@ -17,9 +17,12 @@ impl Poly<Ntt> {
     /// forward transform of its rounding correction. Timing permission is
     /// preserved. Returns an error without changing the polynomial if no
     /// next context exists.
+    ///
+    /// # Panics
+    /// Panics if the coefficients are lazy.
     pub fn switch_down(&mut self) -> Result<()> {
         let next_context = self.ctx.next_context.as_ref().ok_or(Error::NoMoreContext)?;
-        debug_assert!(!self.has_lazy_coefficients);
+        self.assert_canonical();
 
         let last_index = self.ctx.q.len() - 1;
         let q_last = &self.ctx.q[last_index];
