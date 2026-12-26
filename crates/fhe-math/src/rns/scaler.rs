@@ -8,12 +8,17 @@
 //! RNS scaler inspired from Remark 3.2 of <https://eprint.iacr.org/2021/204.pdf>.
 
 use super::RnsContext;
-use ethnum::{U256, u256};
 use itertools::{Itertools, izip};
 use ndarray::{ArrayView1, ArrayViewMut1};
 use num_bigint::BigUint;
 use num_traits::{One, ToPrimitive, Zero};
 use std::{cmp::min, sync::Arc};
+
+mod accuracy;
+mod kernel;
+mod wide;
+
+use kernel::{Correction, Fraction, RoundingTerm};
 
 /// Scaling factor when performing a RNS scaling.
 ///
@@ -70,25 +75,14 @@ pub struct RnsScaler {
 
     gamma: Box<[u64]>,
     gamma_shoup: Box<[u64]>,
-    theta_gamma_lo: u64,
-    theta_gamma_hi: u64,
-    theta_gamma_sign: bool,
+    theta_gamma: Fraction,
 
     omega: Box<[Box<[u64]>]>,
     omega_shoup: Box<[Box<[u64]>]>,
     theta_omega: Box<[RoundingTerm]>,
 
-    theta_garner_lo: Box<[u64]>,
-    theta_garner_hi: Box<[u64]>,
-    theta_garner_shift: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RoundingTerm {
-    index: usize,
-    lo: u64,
-    hi: u64,
-    negative: bool,
+    theta_garner: Box<[u128]>,
+    theta_garner_shift: u32,
 }
 
 impl RnsScaler {
@@ -101,15 +95,16 @@ impl RnsScaler {
         to: &Arc<RnsContext>,
         scaling_factor: ScalingFactor,
     ) -> Self {
+        assert!(from.moduli.len() <= kernel::MAX_MODULI);
+
         // Let's define gamma = round(numerator * from.product / denominator)
-        let (gamma, theta_gamma_lo, theta_gamma_hi, theta_gamma_sign) =
-            Self::extract_projection_and_theta(
-                to,
-                &from.product,
-                &scaling_factor.numerator,
-                &scaling_factor.denominator,
-                false,
-            );
+        let (gamma, theta_gamma) = Self::extract_projection_and_theta(
+            to,
+            &from.product,
+            &scaling_factor.numerator,
+            &scaling_factor.denominator,
+            false,
+        );
         let gamma_shoup = izip!(&gamma, &to.moduli)
             .map(|(wi, q)| q.shoup(*wi))
             .collect_vec();
@@ -118,12 +113,7 @@ impl RnsScaler {
         let mut omega = vec![vec![0u64; from.moduli.len()].into_boxed_slice(); to.moduli.len()];
         let mut omega_shoup =
             vec![vec![0u64; from.moduli.len()].into_boxed_slice(); to.moduli.len()];
-        let (omegas_i, theta_omega_lo, theta_omega_hi, theta_omega_sign): (
-            Vec<Vec<u64>>,
-            Vec<u64>,
-            Vec<u64>,
-            Vec<bool>,
-        ) = from
+        let (omegas_i, thetas_i): (Vec<Vec<u64>>, Vec<Fraction>) = from
             .garner
             .iter()
             .map(|garner_i| {
@@ -135,7 +125,7 @@ impl RnsScaler {
                     true,
                 )
             })
-            .multiunzip();
+            .unzip();
 
         for (i, omega_i) in omegas_i.iter().enumerate() {
             for j in 0..to.moduli.len() {
@@ -162,33 +152,26 @@ impl RnsScaler {
         );
         // Finally, define theta_garner_i = from.garner_i / product, also scaled by
         // 2^127.
-        let (theta_garner_lo, theta_garner_hi): (Vec<u64>, Vec<u64>) = from
+        let theta_garner = from
             .garner
             .iter()
             .map(|garner_i| {
-                let mut theta: BigUint =
+                let theta: BigUint =
                     ((garner_i << theta_garner_shift) + (&from.product >> 1)) / &from.product;
-                let theta_hi: BigUint = &theta >> 64;
-                theta -= &theta_hi << 64;
-                (theta.to_u64().unwrap(), theta_hi.to_u64().unwrap())
+                theta.to_u128().unwrap()
             })
-            .unzip();
+            .collect();
 
         // Integral projections need no rounding correction. In particular,
         // when BFV scales from Q*P by t/Q, the extra P residues have integral
         // Garner projections. Their zero terms can be omitted for every
         // coefficient. This schedule depends only on the public contexts and
         // scaling factor, never on the residues being scaled.
-        let theta_omega = izip!(theta_omega_lo, theta_omega_hi, theta_omega_sign)
+        let theta_omega = thetas_i
+            .into_iter()
             .enumerate()
-            .filter_map(|(index, (lo, hi, negative))| {
-                ((lo | hi) != 0).then_some(RoundingTerm {
-                    index,
-                    lo,
-                    hi,
-                    negative,
-                })
-            })
+            .filter(|(_, theta)| theta.magnitude != 0)
+            .map(|(index, theta)| RoundingTerm { index, theta })
             .collect();
 
         Self {
@@ -197,15 +180,12 @@ impl RnsScaler {
             scaling_factor,
             gamma: gamma.into_boxed_slice(),
             gamma_shoup: gamma_shoup.into_boxed_slice(),
-            theta_gamma_lo,
-            theta_gamma_hi,
-            theta_gamma_sign,
+            theta_gamma,
             omega: omega.into_boxed_slice(),
             omega_shoup: omega_shoup.into_boxed_slice(),
             theta_omega,
-            theta_garner_lo: theta_garner_lo.into_boxed_slice(),
-            theta_garner_hi: theta_garner_hi.into_boxed_slice(),
-            theta_garner_shift: theta_garner_shift as usize,
+            theta_garner,
+            theta_garner_shift,
         }
     }
 
@@ -213,15 +193,14 @@ impl RnsScaler {
     // and theta_gamma such that theta_gamma = numerator * input / denominator -
     // gamma. This function projects gamma in the RNS context, and scales
     // theta_gamma by 2**127 and rounds. It outputs the projection of gamma in the
-    // RNS context, and theta_lo, theta_hi, theta_sign such that theta_gamma =
-    // (-1)**theta_sign * (theta_lo + 2^64 * theta_hi).
+    // RNS context, and theta_gamma as a sign and a magnitude.
     fn extract_projection_and_theta(
         ctx: &RnsContext,
         input: &BigUint,
         numerator: &BigUint,
         denominator: &BigUint,
         round_up: bool,
-    ) -> (Vec<u64>, u64, u64, bool) {
+    ) -> (Vec<u64>, Fraction) {
         let gamma = (numerator * input + (denominator >> 1)) / denominator;
         let projected = ctx.project(&gamma);
 
@@ -243,7 +222,6 @@ impl RnsScaler {
             }
         }
         // theta = ((theta << 127) + (denominator >> 1)) / denominator;
-        // We can now split theta into two u64 words.
         if round_up {
             if theta_sign {
                 theta = (theta << 127) / denominator;
@@ -255,12 +233,11 @@ impl RnsScaler {
         } else {
             theta = (theta << 127) / denominator;
         }
-        let theta_hi_biguint: BigUint = &theta >> 64;
-        theta -= &theta_hi_biguint << 64;
-        let theta_lo = theta.to_u64().unwrap();
-        let theta_hi = theta_hi_biguint.to_u64().unwrap();
-
-        (projected, theta_lo, theta_hi, theta_sign)
+        let theta = Fraction {
+            magnitude: theta.to_u128().unwrap(),
+            negative: theta_sign,
+        };
+        (projected, theta)
     }
 
     /// Output the RNS representation of the rests scaled by numerator *
@@ -304,105 +281,27 @@ impl RnsScaler {
         mut out: ArrayViewMut1<u64>,
         starting_index: usize,
     ) {
-        // First, let's compute the inner product of the rests with theta_garner.
-        let mut sum_theta_garner = u256::ZERO;
-        for (thetag_lo, thetag_hi, ri) in izip!(
-            self.theta_garner_lo.iter(),
-            self.theta_garner_hi.iter(),
-            rests
-        ) {
-            sum_theta_garner = sum_theta_garner.wrapping_add(
-                U256::from(*ri) * U256::from((*thetag_lo as u128) | ((*thetag_hi as u128) << 64)),
+        // The number of source moduli is checked by the constructor and by
+        // `scale`. The kernel's other preconditions hold for the constants
+        // computed by the constructor.
+        let v = kernel::garner_quotient(&rests, &self.theta_garner, self.theta_garner_shift);
+        let w = if IDENTITY {
+            Correction::ZERO
+        } else {
+            kernel::rounding_correction(&rests, &self.theta_omega, self.theta_gamma, v)
+        };
+
+        for (i, out_i) in (starting_index..).zip(out.iter_mut()) {
+            *out_i = kernel::scaled_residue::<_, IDENTITY>(
+                &self.to.moduli[i],
+                &rests,
+                &self.omega[i],
+                &self.omega_shoup[i],
+                self.gamma[i],
+                self.gamma_shoup[i],
+                v,
+                w,
             );
-        }
-        // Let's compute v = round(sum_theta_garner / 2^theta_garner_shift)
-        sum_theta_garner >>= self.theta_garner_shift - 1;
-        let v = sum_theta_garner.as_u128();
-        let v = (v >> 1) + (v & 1);
-
-        // If the scaling factor is not 1, compute the inner product with the
-        // theta_omega
-        let mut w_sign = 0u64;
-        let mut w = 0u128;
-        if !IDENTITY {
-            let mut sum_theta_omega = u256::ZERO;
-            for term in &self.theta_omega {
-                let product = U256::from(rests[term.index])
-                    * U256::from((term.lo as u128) | ((term.hi as u128) << 64));
-                if term.negative {
-                    sum_theta_omega = sum_theta_omega.wrapping_sub(product);
-                } else {
-                    sum_theta_omega = sum_theta_omega.wrapping_add(product);
-                }
-            }
-
-            // Let's subtract v * theta_gamma to sum_theta_omega.
-            // This correction also vanishes exactly for BFV's t/Q scaling
-            // from Q*P, since t*P is integral.
-            if (self.theta_gamma_lo | self.theta_gamma_hi) != 0 {
-                let v_theta_gamma = U256::from(v)
-                    * U256::from(
-                        (self.theta_gamma_lo as u128) | ((self.theta_gamma_hi as u128) << 64),
-                    );
-                if self.theta_gamma_sign {
-                    sum_theta_omega = sum_theta_omega.wrapping_add(v_theta_gamma);
-                } else {
-                    sum_theta_omega = sum_theta_omega.wrapping_sub(v_theta_gamma);
-                }
-            }
-
-            // Let's compute w = round(sum_theta_omega / 2^127). The sum is a
-            // two's complement value whose sign is its top bit. For n source
-            // moduli, both the terms above and v * theta_gamma stay below
-            // about n * 2^188, so the sum can exceed 2^191 but not 2^255.
-            w_sign = (sum_theta_omega >> 255isize).as_u64();
-
-            // Both rounding candidates are computed without branching on the
-            // secret-dependent sign. Wrapping handles the unused candidate.
-            let positive = (sum_theta_omega >> 126isize).as_u128();
-            let positive = (positive >> 1) + (positive & 1);
-            let negative = ((!sum_theta_omega) >> 126isize).as_u128().wrapping_add(1) >> 1;
-            let mask = 0u128.wrapping_sub(w_sign as u128);
-            w = positive ^ ((positive ^ negative) & mask);
-        }
-
-        unsafe {
-            for i in 0..out.len() {
-                debug_assert!(starting_index + i < self.to.moduli.len());
-                debug_assert!(starting_index + i < self.omega.len());
-                debug_assert!(starting_index + i < self.omega_shoup.len());
-                debug_assert!(starting_index + i < self.gamma.len());
-                debug_assert!(starting_index + i < self.gamma_shoup.len());
-                let out_i = out.get_mut(i).unwrap();
-                let qi = self.to.moduli.get_unchecked(starting_index + i);
-                let omega_i = self.omega.get_unchecked(starting_index + i);
-                let omega_shoup_i = self.omega_shoup.get_unchecked(starting_index + i);
-                let gamma_i = self.gamma.get_unchecked(starting_index + i);
-                let gamma_shoup_i = self.gamma_shoup.get_unchecked(starting_index + i);
-
-                let mut yi = (**qi * 2
-                    - qi.lazy_mul_shoup(qi.reduce_u128(v), *gamma_i, *gamma_shoup_i))
-                    as u128;
-
-                if !IDENTITY {
-                    let wi = qi.lazy_reduce_u128(w);
-                    let mask = 0u64.wrapping_sub(w_sign);
-                    let signed_wi = wi ^ ((wi ^ (**qi * 2 - wi)) & mask);
-                    yi += signed_wi as u128;
-                }
-
-                debug_assert!(rests.len() <= omega_i.len());
-                debug_assert!(rests.len() <= omega_shoup_i.len());
-                for j in 0..rests.len() {
-                    yi += qi.lazy_mul_shoup(
-                        *rests.get(j).unwrap(),
-                        *omega_i.get_unchecked(j),
-                        *omega_shoup_i.get_unchecked(j),
-                    ) as u128;
-                }
-
-                *out_i = qi.reduce_u128(yi)
-            }
         }
     }
 }
@@ -534,10 +433,10 @@ mod tests {
                             .collect::<Vec<_>>(),
                         indices
                     );
-                    assert_eq!(scaler.theta_gamma_lo | scaler.theta_gamma_hi, 0);
+                    assert_eq!(scaler.theta_gamma.magnitude, 0);
                 } else if num == 7 {
                     assert_eq!(scaler.theta_omega.len(), moduli.len());
-                    assert_ne!(scaler.theta_gamma_lo | scaler.theta_gamma_hi, 0);
+                    assert_ne!(scaler.theta_gamma.magnitude, 0);
                 } else {
                     assert!(scaler.theta_omega.is_empty());
                 }
@@ -599,7 +498,7 @@ mod tests {
             let numerator = BigUint::from(num);
             let scaler = RnsScaler::new(&from, &to, ScalingFactor::new(&numerator, denominator));
             assert_eq!(scaler.theta_omega.len(), 2);
-            assert_eq!(scaler.theta_gamma_lo | scaler.theta_gamma_hi, 0);
+            assert_eq!(scaler.theta_gamma.magnitude, 0);
             // Reconstruct the original dense schedule, including zero terms.
             // For large contexts the existing fixed-point approximation can
             // disagree with exact arithmetic extremely close to centering or
@@ -611,19 +510,14 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(index, garner)| {
-                    let (_, lo, hi, negative) = RnsScaler::extract_projection_and_theta(
+                    let (_, theta) = RnsScaler::extract_projection_and_theta(
                         &to,
                         garner,
                         &numerator,
                         denominator,
                         true,
                     );
-                    super::RoundingTerm {
-                        index,
-                        lo,
-                        hi,
-                        negative,
-                    }
+                    super::RoundingTerm { index, theta }
                 })
                 .collect();
             for x in inputs.iter().chain(&boundaries) {
@@ -675,7 +569,12 @@ mod tests {
                 let numerator = ctx.lift(numerator_rests.as_slice().into());
                 let scaler = RnsScaler::new(&ctx, &ctx, ScalingFactor::new(&numerator, q));
                 assert_eq!(scaler.theta_omega.len(), count);
-                assert!(scaler.theta_omega.iter().all(|t| t.negative != positive));
+                assert!(
+                    scaler
+                        .theta_omega
+                        .iter()
+                        .all(|t| t.theta.negative != positive)
+                );
 
                 let mut inputs = vec![
                     primes[..count].iter().map(|qi| qi - 1).collect::<Vec<_>>(),
@@ -694,6 +593,90 @@ mod tests {
                         exact_scaled_residues(&x, &ctx, &ctx, &numerator, q),
                         "moduli={count}, positive={positive}"
                     );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The proofs in `kernel` and `accuracy` assume these properties of the
+    /// precomputed constants, whose construction uses big integers.
+    #[test]
+    fn constants_satisfy_the_proof_assumptions() -> Result<(), Box<dyn Error>> {
+        use num_bigint::BigInt;
+
+        let primes = [
+            4611686018326724609u64,
+            4611686018309947393,
+            4611686018282684417,
+            4611686018257518593,
+            4611686018232352769,
+        ];
+        let to = Arc::new(RnsContext::new(&[2, 37, 1153, primes[4]])?);
+        for moduli in [&[2u64][..], &[17], &[4, 15, 1153], &primes[..4]] {
+            let from = Arc::new(RnsContext::new(moduli)?);
+            let q = BigInt::from(from.product.clone());
+            let small = |x: u64| BigUint::from(x);
+            for (num, den) in [
+                (small(1), small(1)),
+                (small(0), small(3)),
+                (small(1), small(2)),
+                (small(2), small(3)),
+                (small(65537), from.product.clone()),
+                (from.product.clone() + 1u64, small(46116860181065)),
+                (to.product.clone(), from.product.clone()),
+                (from.product.clone(), to.product.clone()),
+            ] {
+                let scaler = RnsScaler::new(&from, &to, ScalingFactor::new(&num, &den));
+                let shift = scaler.theta_garner_shift;
+                assert!((2..=127).contains(&shift));
+                assert_eq!(scaler.theta_garner.len(), moduli.len());
+                assert_eq!(scaler.omega.len(), to.moduli.len());
+                assert_eq!(scaler.gamma.len(), to.moduli.len());
+
+                // theta_garner_i = round(2^shift * garner_i / q) <= 2^shift
+                for (theta, garner) in scaler.theta_garner.iter().zip(&from.garner) {
+                    assert!(*theta <= 1u128 << shift);
+                    let error: BigInt =
+                        &q * BigInt::from(*theta) - (BigInt::from(garner.clone()) << shift);
+                    assert!(error.magnitude() * 2u32 <= from.product);
+                }
+
+                // Rounded constants, and fractional parts up to 2^-127.
+                let round = |x: &BigUint| -> BigUint { (&num * x + (&den >> 1)) / &den };
+                let check = |theta: super::Fraction, input: &BigUint| {
+                    assert!(theta.magnitude <= 1u128 << 126);
+                    let mut signed = BigInt::from(theta.magnitude);
+                    if theta.negative {
+                        signed = -signed;
+                    }
+                    let remainder = BigInt::from(&num * input) - BigInt::from(&den * round(input));
+                    let error: BigInt = BigInt::from(den.clone()) * signed - (remainder << 127);
+                    assert!(error.magnitude() <= &den, "{num}/{den}");
+                };
+                check(scaler.theta_gamma, &from.product);
+                // Strictly increasing indices list exactly the nonzero terms.
+                assert!(scaler.theta_omega.is_sorted_by(|a, b| a.index < b.index));
+                for (i, garner) in from.garner.iter().enumerate() {
+                    let theta = scaler.theta_omega.iter().find(|term| term.index == i);
+                    let zero = super::Fraction {
+                        magnitude: 0,
+                        negative: false,
+                    };
+                    check(theta.map_or(zero, |term| term.theta), garner);
+                }
+
+                for (j, qj) in to.moduli_u64.iter().enumerate() {
+                    let residue = |x: &BigUint| (round(x) % qj).to_u64().unwrap();
+                    let shoup = |x: u64| ((u128::from(x) << 64) / u128::from(*qj)) as u64;
+                    assert_eq!(scaler.gamma[j], residue(&from.product));
+                    assert_eq!(scaler.gamma_shoup[j], shoup(scaler.gamma[j]));
+                    assert_eq!(scaler.omega[j].len(), moduli.len());
+                    assert_eq!(scaler.omega_shoup[j].len(), moduli.len());
+                    for (i, garner) in from.garner.iter().enumerate() {
+                        assert_eq!(scaler.omega[j][i], residue(garner));
+                        assert_eq!(scaler.omega_shoup[j][i], shoup(scaler.omega[j][i]));
+                    }
                 }
             }
         }
