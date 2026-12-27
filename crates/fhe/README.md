@@ -18,6 +18,9 @@ Add the following to your `Cargo.toml`:
 fhe = "0.2.0"
 ```
 
+Building requires the protobuf compiler, `protoc` (for example,
+`apt install protobuf-compiler` or `brew install protobuf`).
+
 ## Cargo features
 
 * `tfhe-ntt` enables the accelerated NTT implementation from `tfhe-ntt`.

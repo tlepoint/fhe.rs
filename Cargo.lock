@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "fhe-util"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "itertools 0.16.0",
  "num-bigint-dig",
