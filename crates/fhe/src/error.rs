@@ -313,6 +313,10 @@ pub enum SerializationError {
     )]
     InvalidCiphertextPolynomialCount { actual: usize, seed_present: bool },
 
+    /// A relinearization key share belongs to another round of the protocol.
+    #[error("Serialized relinearization key share has round tag {actual}; expected {expected}")]
+    InvalidRelinKeyShareRound { actual: i32, expected: i32 },
+
     /// An I/O operation failed.
     #[error("Serialization I/O error: {kind:?}")]
     Io { kind: std::io::ErrorKind },
@@ -335,6 +339,12 @@ pub enum SerializedObject {
     RelinearizationKey,
     RgswCiphertext,
     SecretKey,
+    CommonRandomPoly,
+    PublicKeyShare,
+    RelinKeyShare,
+    PublicKeySwitchShare,
+    SecretKeySwitchShare,
+    DecryptionShare,
 }
 
 /// Required field in a protobuf object.
@@ -355,6 +365,8 @@ pub enum SerializedField {
 pub enum SerializedPolynomialComponent {
     KeySwitchingKeyC0,
     KeySwitchingKeyC1,
+    RelinKeyShareH0,
+    RelinKeyShareH1,
 }
 
 /// Separate enum to indicate parameters-related errors.

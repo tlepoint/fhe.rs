@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package fhers.mbfv;
+
+// In these messages, every polynomial is in field 1 or 2, which the import
+// limits rely on. Public protocol inputs are supplied by the receiver
+// and are never part of a share.
+
+message CommonRandomPoly {
+    bytes poly = 1;
+    // Number of ciphertext moduli, which determines the level.
+    uint32 moduli_count = 3;
+}
+
+message PublicKeyShare {
+    bytes p0 = 1;
+}
+
+enum RelinKeyShareRound {
+    RELIN_KEY_SHARE_ROUND_UNKNOWN = 0;
+    RELIN_KEY_SHARE_ROUND_ONE = 1;
+    RELIN_KEY_SHARE_ROUND_ONE_AGGREGATED = 2;
+    RELIN_KEY_SHARE_ROUND_TWO = 3;
+}
+
+message RelinKeyShare {
+    repeated bytes h0 = 1;
+    repeated bytes h1 = 2;
+    RelinKeyShareRound round = 3;
+}
+
+message PublicKeySwitchShare {
+    bytes h0 = 1;
+    bytes h1 = 2;
+}
+
+message SecretKeySwitchShare {
+    bytes h = 1;
+}
+
+message DecryptionShare {
+    bytes h = 1;
+}
