@@ -9,7 +9,9 @@ in repository settings.
 - `rust.yml`: stable checks for every target and tests (including documentation
   tests), with default and all features. Rust 1.91.1 also checks every target in
   both feature configurations. Keep the MSRV aligned with `Cargo.toml` and the
-  root README.
+  root README. Another job checks that the generated protobuf code matches the
+  `.proto` files. After changing one, install `protoc` and run
+  `cargo run -p proto-gen`. Nothing else needs `protoc`.
 - `lint-fmt.yml`: pinned nightly rustfmt, stable Clippy for every target with default and
   all features, and actionlint to validate the workflows themselves. Nightly is
   required for the `wrap_comments` option in `rustfmt.toml`.
@@ -42,7 +44,7 @@ verify it against the release's checksums, and put it on `PATH`. Run `actionlint
 from the repository root. CI uses the Linux x86_64 archive for `ubuntu-latest`.
 Install the formatter with
 `rustup toolchain install nightly-2026-08-15 --profile minimal --component rustfmt`.
-To reproduce Rust checks (with `protoc` installed):
+To reproduce Rust checks:
 
 ```sh
 cargo +nightly-2026-08-15 fmt --all -- --check
@@ -77,7 +79,7 @@ so it remains available if Codecov is unavailable. No minimum coverage threshold
 has been imposed before establishing a baseline.
 
 The report excludes generated protobuf code, standalone tests, benchmarks,
-examples, and build scripts. Stable coverage measures unit and integration test
+examples, and repository tools. Stable coverage measures unit and integration test
 execution; documentation tests still run in `rust.yml` but are not instrumented
 here (cargo-llvm-cov requires nightly for documentation-test coverage).
 
@@ -89,7 +91,7 @@ cargo +stable llvm-cov clean --workspace
 cargo +stable llvm-cov --workspace --locked --no-report
 cargo +stable llvm-cov --workspace --locked --all-features --no-report
 mkdir -p target/coverage
-cargo +stable llvm-cov report --lcov --output-path target/coverage/lcov.info --ignore-filename-regex '/(proto|tests|benches|examples)/|/build\.rs$'
+cargo +stable llvm-cov report --lcov --output-path target/coverage/lcov.info --ignore-filename-regex '/(proto|tests|benches|examples|tools)/'
 ```
 
 See the [cargo-llvm-cov documentation](https://github.com/taiki-e/cargo-llvm-cov)

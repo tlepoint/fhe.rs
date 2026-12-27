@@ -30,9 +30,6 @@ To install, add the following to your project's `Cargo.toml` file:
 fhe = "0.2.0"
 ```
 
-Building requires the protobuf compiler, `protoc` (for example,
-`apt install protobuf-compiler` or `brew install protobuf`).
-
 ## Minimum supported version / toolchain
 
 Rust **1.91.1** or newer (Rust 2024 edition).

@@ -1,6 +1,6 @@
 # Recommended method in https://matklad.github.io/2021/08/22/large-rust-workspaces.html
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "tools/*"]
 resolver = "2"
 
 [workspace.package]

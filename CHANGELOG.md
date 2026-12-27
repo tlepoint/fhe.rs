@@ -15,8 +15,6 @@ crate is discontinued: its last version is 0.1.1.
 ### Requirements
 
 - Rust 1.91.1 or newer (was 1.73).
-- The `protoc` compiler must be installed to build `fhe` and `fhe-math`, which
-  now generate their protobuf code at build time.
 - `rand` 0.10, `num-bigint` 0.5 and `ndarray` 0.17.2, whose types appear in the
   public API.
 

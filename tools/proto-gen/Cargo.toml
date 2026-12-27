@@ -1,0 +1,16 @@
+[package]
+name = "proto-gen"
+description = "Generates the checked-in protobuf code of the fhe.rs crates"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version = "0.0.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+prost-build.workspace = true

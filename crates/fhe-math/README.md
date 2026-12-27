@@ -18,9 +18,6 @@ Add the following to your `Cargo.toml`:
 fhe-math = "0.2.0"
 ```
 
-Building requires the protobuf compiler, `protoc` (for example,
-`apt install protobuf-compiler` or `brew install protobuf`).
-
 ## Polynomial construction and dot products
 
 Representations are sealed to `PowerBasis`, `Ntt`, and `NttShoup`. Start with
