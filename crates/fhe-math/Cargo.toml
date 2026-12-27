@@ -21,7 +21,7 @@ bench = false  # Disable default bench (we use criterion)
 tfhe-ntt = ["dep:tfhe-ntt"]
 
 [dependencies]
-fhe-util = { version = "=0.1.2", path = "../fhe-util" }
+fhe-util = { version = "=0.2.0", path = "../fhe-util" }
 
 tfhe-ntt = { workspace = true, optional = true }
 itertools.workspace = true
@@ -41,9 +41,6 @@ sha2.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 proptest.workspace = true
-
-[build-dependencies]
-prost-build.workspace = true
 
 [[bench]]
 name = "zq"

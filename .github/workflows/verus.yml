@@ -28,10 +28,6 @@ jobs:
         uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master
         with:
           toolchain: '1.100.1'
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler
       - name: Install Verus
         working-directory: ${{ runner.temp }}
         # Pin the verifier and Cargo driver; Cargo builds the workspace's vstd pin.

@@ -45,17 +45,13 @@ jobs:
         with:
           key: coverage
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler
       - name: Generate combined coverage
         run: |
           cargo llvm-cov clean --workspace
           cargo llvm-cov --workspace --locked --no-report
           cargo llvm-cov --workspace --locked --all-features --no-report
           mkdir -p target/coverage
-          cargo llvm-cov report --lcov --output-path target/coverage/lcov.info --ignore-filename-regex '/(proto|tests|benches|examples)/|/build\.rs$'
+          cargo llvm-cov report --lcov --output-path target/coverage/lcov.info --ignore-filename-regex '/(proto|tests|benches|examples|tools)/'
       - name: Save coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

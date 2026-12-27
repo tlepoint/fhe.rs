@@ -41,10 +41,6 @@ jobs:
         with:
           key: ${{ matrix.features }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler
       - name: Check all targets
         run: cargo check --workspace --all-targets --locked ${{ matrix.features == 'all' && '--all-features' || '' }}
 
@@ -70,10 +66,6 @@ jobs:
         with:
           key: ${{ matrix.features }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler
       - name: Run unit, integration, and documentation tests
         run: cargo test --workspace --locked ${{ matrix.features == 'all' && '--all-features' || '' }}
 
@@ -100,9 +92,25 @@ jobs:
         with:
           key: ${{ matrix.features }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Check all targets
+        run: cargo check --workspace --all-targets --locked ${{ matrix.features == 'all' && '--all-features' || '' }}
+
+  proto:
+    name: Generated protobuf code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
       - name: Install protoc
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends protobuf-compiler
-      - name: Check all targets
-        run: cargo check --workspace --all-targets --locked ${{ matrix.features == 'all' && '--all-features' || '' }}
+      - name: Check that the generated code is up to date
+        run: cargo run --locked -p proto-gen -- --check

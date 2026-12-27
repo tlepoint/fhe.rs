@@ -111,7 +111,7 @@ rustup toolchain install 1.100.1 --profile minimal
 Download and unpack the release archive for your platform, following the
 [Verus installation instructions](https://github.com/verus-lang/verus/blob/7c69201dc9760da87be2306d74fc2f281a4fbf50/INSTALL.md).
 Add its directory to `PATH` so both `verus` and `cargo-verus` are available.
-Install `protoc` as for ordinary `fhe-math` builds. From the repository root:
+From the repository root:
 
 ```sh
 verus --version

@@ -61,10 +61,6 @@ jobs:
         with:
           toolchain: nightly-2026-08-15
           components: rustfmt
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler
       - name: Test release tooling
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Check formatting
@@ -100,10 +96,6 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler
       - name: Verify and build packages before requesting credentials
         run: python3 .github/scripts/publish.py dry-run
       - name: Authenticate with crates.io
