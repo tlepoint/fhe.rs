@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fhe.rs: Fully homomorphic encryption in Rust</title>
+<meta name="description" content="fhe.rs is an MIT-licensed Rust library that adds and multiplies encrypted integers without decrypting them, using the BFV scheme.">
+<link rel="canonical" href="https://fhe.rs/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=STIX+Two+Text:wght@400;600&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap">
+  <nav>
+    <span class="name">fhe.rs</span>
+    <a href="#start">Get started</a>
+    <a href="https://docs.rs/fhe">API docs</a>
+    <a href="https://github.com/tlepoint/fhe.rs">GitHub</a>
+    <button type="button" id="theme" hidden>
+      <svg class="system" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
+      <svg class="light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
+  </nav>
+  <div class="intro">
+    <div>
+      <h1>Fully homomorphic encryption in Rust</h1>
+      <p>fhe.rs adds and multiplies encrypted integers without decrypting them. It is an MIT-licensed library that implements the BFV scheme.</p>
+      <div class="buttons">
+        <a class="main" href="#start">Get started</a>
+        <a href="https://docs.rs/fhe">API docs</a>
+      </div>
+    </div>
+    <figure>
+      <!-- Grid points are 88 units apart and (0, 0) is at (56, 420). The offset
+           of a + b from its grid point is the sum of the offsets of a and b. -->
+      <svg viewBox="0 0 640 476" role="img" aria-label="A grid of messages. Two ciphertexts, a and b, sit slightly off their grid points because of noise. Their sum sits near the grid point (5, 3), with more noise.">
+        <defs>
+          <pattern id="grid" x="12" y="24" width="88" height="88" patternUnits="userSpaceOnUse">
+            <path class="grid" d="M44 0v88M0 44h88"/>
+            <circle class="point" cx="44" cy="44" r="3.5"/>
+          </pattern>
+        </defs>
+        <rect width="640" height="476" fill="url(#grid)"/>
+        <g class="input">
+          <path class="vector" d="M56 420 240.8 320.6"/>
+          <circle class="noise" cx="232" cy="332" r="18"/>
+          <circle class="ciphertext" cx="240.8" cy="320.6" r="7"/>
+          <path class="vector" d="M56 420 309.4 235.2"/>
+          <circle class="noise" cx="320" cy="244" r="18"/>
+          <circle class="ciphertext" cx="309.4" cy="235.2" r="7"/>
+        </g>
+        <g class="sum">
+          <path class="vector" d="M56 420 494.2 135.8"/>
+          <circle class="noise" cx="496" cy="156" r="36"/>
+          <circle class="ciphertext" cx="494.2" cy="135.8" r="7"/>
+          <text class="label" x="418" y="90">a + b</text>
+          <text x="418" y="115">decrypts to (5, 3)</text>
+        </g>
+        <g class="input">
+          <text class="label" x="266" y="356">a</text>
+          <text x="266" y="381">encrypts (2, 1)</text>
+          <text class="label" x="354" y="268">b</text>
+          <text x="354" y="293">encrypts (3, 2)</text>
+        </g>
+      </svg>
+      <figcaption>What the secret key reveals: each ciphertext is a message plus a little noise. Adding ciphertexts adds their noise, and decryption rounds to the nearest grid point.</figcaption>
+    </figure>
+  </div>
+</header>
+<main>
+  <section id="start">
+    <div class="wrap">
+      <h2>Get started</h2>
+      <div>
+        <p>You need Rust 1.91.1 or newer.</p>
+<pre id="install" tabindex="0">cargo add fhe@0.2 rand@0.10</pre>
+        <p>This example multiplies two encrypted numbers. In a real application the client holds the secret key, and a server does only the multiplication.</p>
+<pre id="example" tabindex="0">use fhe::bfv::{Encoding, Parameters, Plaintext, PublicKey, SecretKey};
+
+let mut rng = rand::rng();
+let params = Parameters::profile_128(4096, 16)?;
+let sk = SecretKey::generate(&amp;params, &amp;mut rng);
+let pk = PublicKey::from_secret_key(&amp;sk, &amp;mut rng);
+
+let a = Plaintext::encode_signed(&amp;params, &amp;[20], Encoding::Polynomial)?;
+let b = Plaintext::encode_signed(&amp;params, &amp;[-7], Encoding::Polynomial)?;
+let ct_a = pk.encrypt(&amp;a, &amp;mut rng)?;
+let ct_b = pk.encrypt(&amp;b, &amp;mut rng)?;
+
+let product = ct_a.multiply(&amp;ct_b)?;
+
+let result = sk.decrypt(&amp;product)?.decode_signed(Encoding::Polynomial)?;
+assert_eq!(result[0], -140);</pre>
+        <p>Coming from 0.1.1? Almost all code needs changes, so start with the <a href="https://github.com/tlepoint/fhe.rs/blob/v0.2.0/CHANGELOG.md#upgrading-from-011">upgrade table</a>.</p>
+      </div>
+    </div>
+  </section>
+  <section id="uses">
+    <div class="wrap">
+      <h2>What it offers</h2>
+      <div>
+        <article>
+          <h3>Encrypted vectors</h3>
+          <div>
+            <p>SIMD encoding packs many integers into one ciphertext, then adds, multiplies and rotates them together.</p>
+            <a href="https://docs.rs/fhe">Read the API docs</a>
+          </div>
+        </article>
+        <article>
+          <h3>Verified arithmetic</h3>
+          <div>
+            <p>Modular arithmetic, bit packing, the native NTT and the integer kernel of RNS scaling are verified with Verus.</p>
+            <a href="https://github.com/tlepoint/fhe.rs/blob/v0.2.0/verification/README.md">See what the proofs cover</a>
+          </div>
+        </article>
+        <article>
+          <h3>Private lookups</h3>
+          <div>
+            <p>Private information retrieval fetches a database row without telling the server which one. SealPIR and MulPIR are included as runnable examples.</p>
+            <a href="https://github.com/tlepoint/fhe.rs/tree/v0.2.0/crates/fhe/examples">See the examples</a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+  <section id="security">
+    <div class="wrap">
+      <h2>Security</h2>
+      <div>
+        <p class="audit">No independent security audit has covered fhe.rs. Use it at your own risk.</p>
+      </div>
+    </div>
+  </section>
+  <section id="crates">
+    <div class="wrap">
+      <h2>Crates</h2>
+      <div>
+        <article>
+          <h3>fhe</h3>
+          <div>
+            <p>The encryption schemes. Most projects need only this one.</p>
+            <a href="https://docs.rs/fhe">docs.rs/fhe</a>
+          </div>
+        </article>
+        <article>
+          <h3>fhe-math</h3>
+          <div>
+            <p>The polynomial, RNS and NTT arithmetic underneath.</p>
+            <a href="https://docs.rs/fhe-math">docs.rs/fhe-math</a>
+          </div>
+        </article>
+        <article>
+          <h3>fhe-util</h3>
+          <div>
+            <p>Shared helper functions.</p>
+            <a href="https://docs.rs/fhe-util">docs.rs/fhe-util</a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <span>Developed by <a href="https://tancre.de">Tancrède Lepoint</a>. MIT license.</span>
+    <span>Not related to <a href="https://github.com/zama-ai/tfhe-rs">tfhe-rs</a>, Zama's library.</span>
+  </div>
+</footer>
+</body>
+</html>

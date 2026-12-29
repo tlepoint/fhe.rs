@@ -1,8 +1,8 @@
 # GitHub Actions maintenance
 
 The workflows run on pull requests targeting `main`, pushes to `main`, and
-manual dispatch. They deliberately have no path filters so documentation-only
-pull requests also complete any required checks. Existing job names are retained
+manual dispatch. Except for `website.yml`, they deliberately have no path filters
+so documentation-only pull requests also complete any required checks. Existing job names are retained
 for branch protection; MSRV and workflow lint checks can additionally be required
 in repository settings.
 
@@ -27,6 +27,9 @@ in repository settings.
 - `coverage.yml`: combines default- and all-feature coverage using stable
   cargo-llvm-cov, saves an LCOV artifact for 14 days, and uploads to Codecov.
 - `typos.yml`: spelling checks using the root `typos.toml` configuration.
+- `website.yml`: runs the homepage example, then deploys `website/` to GitHub Pages
+  from `main`. It runs only when the website changes, so do not make it a required
+  check.
 
 Cargo builds use `--locked` so dependency changes must include an updated
 `Cargo.lock`. Rust caches distinguish jobs, toolchains, and feature configurations;
@@ -60,7 +63,38 @@ cargo audit --file Cargo.lock
 ```
 
 The validation workflows do not publish crates. `publish.yml` provides the
-manual release process described below; no workflow deploys a website.
+manual release process described below.
+
+## Website
+
+`website/` holds the static homepage served at <https://fhe.rs>. It has no build
+step: open `website/index.html` in a browser to preview it. API documentation
+stays on docs.rs.
+
+The example on the page must work for someone who copies it, so CI runs it in a
+new project against the crates.io versions that the page shows. To run the same
+check locally:
+
+```sh
+python3 .github/scripts/check_website.py
+```
+
+After a release, update the versions in the `cargo add` command and in the links
+to tagged files.
+
+### One-time Pages setup
+
+1. In your GitHub account settings, under **Pages**, add `fhe.rs` as a verified
+   domain and create the TXT record it asks for. Keep that record.
+2. In the repository settings, under **Pages**, set the source to **GitHub
+   Actions** and the custom domain to `fhe.rs`. A `CNAME` file is not needed.
+3. Under **Environments → github-pages**, allow deployments from `main`.
+4. At the DNS provider, point `fhe.rs` at GitHub Pages with the
+   [records GitHub lists](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site),
+   then turn on **Enforce HTTPS** in the Pages settings.
+
+Do these in order: pointing DNS at GitHub before the domain is claimed would let
+someone else serve a site on it.
 
 ## Coverage setup
 
