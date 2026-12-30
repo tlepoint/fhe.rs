@@ -93,34 +93,34 @@ impl<'key> MultiplicationPlanBuilder<'key> {
             return Err(fhe_math::Error::NoMoreContext.into());
         }
         let mp = self.par.context_level_at(self.level)?.mul_params();
-        let (extender_lhs, extender_rhs, down_scaler, mul_ctx, symmetric) =
-            if self.scaling.is_none() && self.extended_basis.is_none() {
-                (
-                    mp.extender.clone(),
-                    mp.extender.clone(),
-                    mp.down_scaler.clone(),
-                    mp.to.clone(),
-                    true,
-                )
-            } else {
-                let mul_ctx = match self.extended_basis {
-                    Some(moduli) => Arc::new(Context::new(&moduli, self.par.degree())?),
-                    None => mp.to.clone(),
-                };
-                let scaling = self.scaling.unwrap_or_else(|| MultiplicationScaling {
-                    left: ScalingFactor::one(),
-                    right: ScalingFactor::one(),
-                    product: ScalingFactor::new(self.par.plaintext_modulus(), base_ctx.modulus()),
-                });
-                let symmetric = scaling.left == scaling.right;
-                (
-                    Scaler::new(base_ctx, &mul_ctx, scaling.left)?,
-                    Scaler::new(base_ctx, &mul_ctx, scaling.right)?,
-                    Scaler::new(&mul_ctx, base_ctx, scaling.product)?,
-                    mul_ctx,
-                    symmetric,
-                )
+        let default_scaling = self.scaling.is_none() && self.extended_basis.is_none();
+        let (extender_lhs, extender_rhs, down_scaler, mul_ctx, symmetric) = if default_scaling {
+            (
+                mp.extender.clone(),
+                mp.extender.clone(),
+                mp.down_scaler.clone(),
+                mp.to.clone(),
+                true,
+            )
+        } else {
+            let mul_ctx = match self.extended_basis {
+                Some(moduli) => Arc::new(Context::new(&moduli, self.par.degree())?),
+                None => mp.to.clone(),
             };
+            let scaling = self.scaling.unwrap_or_else(|| MultiplicationScaling {
+                left: ScalingFactor::one(),
+                right: ScalingFactor::one(),
+                product: ScalingFactor::new(self.par.plaintext_modulus(), base_ctx.modulus()),
+            });
+            let symmetric = scaling.left == scaling.right;
+            (
+                Scaler::new(base_ctx, &mul_ctx, scaling.left)?,
+                Scaler::new(base_ctx, &mul_ctx, scaling.right)?,
+                Scaler::new(&mul_ctx, base_ctx, scaling.product)?,
+                mul_ctx,
+                symmetric,
+            )
+        };
         Ok(MultiplicationPlan {
             par: self.par.clone(),
             extender_lhs,
@@ -132,6 +132,7 @@ impl<'key> MultiplicationPlanBuilder<'key> {
             mod_switch: self.mod_switch,
             level: self.level,
             symmetric,
+            default_scaling,
         })
     }
 }
@@ -158,9 +159,31 @@ pub struct MultiplicationPlan<'key> {
     mod_switch: bool,
     level: usize,
     symmetric: bool,
+    /// Whether the plan uses the default scaling and extended basis.
+    default_scaling: bool,
 }
 
 impl<'key> MultiplicationPlan<'key> {
+    /// Whether the plan uses the default scaling and extended basis.
+    pub(crate) fn has_default_scaling(&self) -> bool {
+        self.default_scaling
+    }
+
+    /// The level of the operands.
+    pub(crate) fn operand_level(&self) -> usize {
+        self.level
+    }
+
+    /// The relinearization key, if the plan relinearizes.
+    pub(crate) fn relinearization_key(&self) -> Option<&'key RelinearizationKey> {
+        self.rk
+    }
+
+    /// Whether the plan switches the product down one level.
+    pub(crate) fn switches_modulus(&self) -> bool {
+        self.mod_switch
+    }
+
     /// Configure a plan using these parameters' precomputed multiplication
     /// basis.
     #[must_use]

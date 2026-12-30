@@ -140,6 +140,134 @@ impl UpperBound {
         }
     }
 
+    /// An upper bound on self / 2^k.
+    // Verus specifies the arithmetic operators, not div_ceil.
+    #[allow(clippy::manual_div_ceil)]
+    pub(crate) fn div_pow2_ceil(self, k: u32) -> (res: Option<Self>)
+        ensures res matches Some(r) ==> r.value() * pow2(k as nat) >= self.value(),
+    {
+        if self.exponent >= k {
+            let r = UpperBound { mantissa: self.mantissa, exponent: self.exponent - k };
+            proof {
+                lemma_pow2_adds((self.exponent - k) as nat, k as nat);
+                assert(r.value() * pow2(k as nat) == self.value()) by (nonlinear_arith)
+                    requires
+                        r.value() == self.mantissa * pow2((self.exponent - k) as nat),
+                        self.value() == self.mantissa * pow2(self.exponent as nat),
+                        pow2(self.exponent as nat) == pow2((self.exponent - k) as nat) * pow2(k as nat);
+            }
+            return Some(r);
+        }
+        let d = k - self.exponent;
+        proof {
+            lemma_pow2_adds(d as nat, self.exponent as nat);
+            lemma_pow2_pos(self.exponent as nat);
+            lemma_pow2_pos(d as nat);
+        }
+        if d >= 64 {
+            // self < 2^64 2^e <= 2^k
+            let r = UpperBound::from_u64(1);
+            proof {
+                lemma2_to64();
+                if d > 64 {
+                    vstd::arithmetic::power2::lemma_pow2_strictly_increases(64, d as nat);
+                }
+                assert(self.mantissa < pow2(d as nat));
+                assert(self.value() <= pow2(k as nat)) by (nonlinear_arith)
+                    requires
+                        self.value() == self.mantissa * pow2(self.exponent as nat),
+                        self.mantissa < pow2(d as nat),
+                        pow2(k as nat) == pow2(d as nat) * pow2(self.exponent as nat),
+                        pow2(self.exponent as nat) > 0;
+                assert(r.value() == 1);
+                assert(r.value() * pow2(k as nat) == pow2(k as nat));
+            }
+            return Some(r);
+        }
+        proof {
+            lemma_u128_pow2_no_overflow(d as nat);
+            lemma_u128_shl_is_mul(1, d as u128);
+            lemma2_to64();
+            vstd::arithmetic::power2::lemma2_to64_rest();
+            if d < 63 {
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(d as nat, 63);
+            }
+        }
+        let pw: u128 = 1u128 << (d as u128);
+        let r = (self.mantissa as u128 + (pw - 1)) / pw;
+        proof {
+            let x = self.mantissa as u128 + (pw - 1);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(x as int, pw as int);
+            vstd::arithmetic::div_mod::lemma_mod_bound(x as int, pw as int);
+            assert(r * pw >= self.mantissa) by (nonlinear_arith)
+                requires x as int == pw * r + (x as int) % (pw as int), (x as int) % (pw as int) < pw, x == self.mantissa + pw - 1;
+            assert(r <= self.mantissa) by (nonlinear_arith)
+                requires r * pw <= x, x == self.mantissa + pw - 1, pw >= 2, r >= 0;
+        }
+        let res = UpperBound::from_u64(r as u64);
+        proof {
+            assert(res.value() * pow2(k as nat) >= self.value()) by (nonlinear_arith)
+                requires
+                    res.value() == r,
+                    r * pw >= self.mantissa,
+                    pw == pow2(d as nat),
+                    self.value() == self.mantissa * pow2(self.exponent as nat),
+                    pow2(k as nat) == pow2(d as nat) * pow2(self.exponent as nat),
+                    pow2(self.exponent as nat) > 0;
+        }
+        Some(res)
+    }
+
+    /// An upper bound on self / d.
+    // Verus specifies the arithmetic operators, not is_multiple_of.
+    #[allow(clippy::manual_is_multiple_of)]
+    pub(crate) fn div_ceil(self, d: u64) -> (res: Option<Self>)
+        requires d >= 1,
+        ensures res matches Some(r) ==> d * r.value() >= self.value(),
+    {
+        let s: u32 = if self.exponent < 63 { self.exponent } else { 63 };
+        proof {
+            lemma_u128_pow2_no_overflow(s as nat);
+            lemma2_to64();
+            vstd::arithmetic::power2::lemma2_to64_rest();
+            if s < 63 {
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(s as nat, 63);
+            }
+            lemma_pow2_pos(s as nat);
+            assert(self.mantissa * pow2(s as nat) < 0x1_0000_0000_0000_0000 * 0x8000_0000_0000_0000)
+                by (nonlinear_arith)
+                requires self.mantissa < 0x1_0000_0000_0000_0000, pow2(s as nat) <= 0x8000_0000_0000_0000,
+                    pow2(s as nat) > 0;
+            lemma_u128_shl_is_mul(self.mantissa as u128, s as u128);
+        }
+        let x: u128 = (self.mantissa as u128) << (s as u128);
+        let dd = d as u128;
+        let q = x / dd;
+        let r = if x % dd == 0 { q } else { q + 1 };
+        let e = (self.exponent - s) as u64;
+        proof {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(x as int, dd as int);
+            vstd::arithmetic::div_mod::lemma_mod_bound(x as int, dd as int);
+            assert(dd * r >= x) by (nonlinear_arith)
+                requires x as int == dd * q + (x as int) % (dd as int), 0 <= (x as int) % (dd as int) < dd, r == (if x % dd == 0 { q as int } else { q + 1 });
+        }
+        let res = Self::normalize(r, e);
+        proof {
+            lemma_pow2_adds(e as nat, s as nat);
+            if let Some(v) = res {
+                assert(d * v.value() >= self.value()) by (nonlinear_arith)
+                    requires
+                        v.value() >= r * pow2(e as nat),
+                        d * r >= x,
+                        x == self.mantissa * pow2(s as nat),
+                        self.value() == self.mantissa * pow2(self.exponent as nat),
+                        pow2(self.exponent as nat) == pow2(e as nat) * pow2(s as nat),
+                        pow2(e as nat) >= 0, d >= 1;
+            }
+        }
+        res
+    }
+
     /// An upper bound on self * other, or None if it does not fit.
     pub(crate) fn mul(self, other: Self) -> (res: Option<Self>)
         ensures res matches Some(r) ==> r.value() >= self.value() * other.value(),
@@ -228,5 +356,139 @@ pub(crate) fn public_key_encryption(
             requires y.value() >= ne.value() * sv, ne.value() >= nv * ev, sv >= 0;
     }
     z.add(y)
+}
+
+/// The bound after a ciphertext multiplication, before relinearization:
+/// 2^33 (b - 1 - K2) >= n (b1 + b2 + 2) (t K (2^32 + 1) + 3 * 2^31), with
+/// K = 1 + n S and K2 = 1 + n S + n^2 S^2.
+pub(crate) open spec fn mul_formula(t: int, n: int, sb: int, b1: int, b2: int, b: int) -> bool {
+    let k = 1 + n * sb;
+    let k2 = 1 + n * sb + n * (n * sb * sb);
+    8589934592 * (b - 1 - k2) >= n * (b1 + b2 + 2) * (t * k * 4294967297 + 6442450944)
+}
+
+macro_rules! try_some {
+    ($e:expr) => { match $e { Some(v) => v, None => { return None; } } };
+}
+
+pub(crate) fn multiplication(t: UpperBound, n: UpperBound, sb: UpperBound, b1: UpperBound, b2: UpperBound)
+    -> (res: Option<UpperBound>)
+    ensures res matches Some(r) ==> mul_formula(t.value(), n.value(), sb.value(), b1.value(), b2.value(), r.value()),
+{
+    let one = UpperBound::from_u64(1);
+    let ns = try_some!(n.mul(sb));
+    let k = try_some!(one.add(ns));
+    let nss = try_some!(ns.mul(sb));
+    let nnss = try_some!(n.mul(nss));
+    let k2 = try_some!(k.add(nnss));
+    let s1 = try_some!(b1.add(b2));
+    let s1 = try_some!(s1.add(UpperBound::from_u64(2)));
+    let tk = try_some!(t.mul(k));
+    let tkc = try_some!(tk.mul(UpperBound::from_u64(4294967297)));
+    let inner = try_some!(tkc.add(UpperBound::from_u64(6442450944)));
+    let ns1 = try_some!(n.mul(s1));
+    let y = try_some!(ns1.mul(inner));
+    let z = try_some!(y.div_pow2_ceil(33));
+    let z1 = try_some!(z.add(one));
+    let res = z1.add(k2);
+    proof {
+        value_nonneg(n); value_nonneg(sb); value_nonneg(t); value_nonneg(b1); value_nonneg(b2);
+        value_nonneg(ns); value_nonneg(nss); value_nonneg(k); value_nonneg(s1); value_nonneg(tk);
+        value_nonneg(tkc); value_nonneg(ns1); value_nonneg(inner); value_nonneg(z);
+        let (nv, sv, tv) = (n.value(), sb.value(), t.value());
+        let kv = 1 + nv * sv;
+        let k2v = 1 + nv * sv + nv * (nv * sv * sv);
+        assert(k.value() >= kv);
+        assert(nss.value() >= nv * sv * sv) by (nonlinear_arith)
+            requires nss.value() >= ns.value() * sv, ns.value() >= nv * sv, sv >= 0;
+        assert(nnss.value() >= nv * (nv * sv * sv)) by (nonlinear_arith)
+            requires nnss.value() >= nv * nss.value(), nss.value() >= nv * sv * sv, nv >= 0;
+        assert(k2.value() >= k2v);
+        assert(tk.value() >= tv * kv) by (nonlinear_arith)
+            requires tk.value() >= tv * k.value(), k.value() >= kv, tv >= 0;
+        assert(inner.value() >= tv * kv * 4294967297 + 6442450944) by (nonlinear_arith)
+            requires inner.value() >= tkc.value() + 6442450944, tkc.value() >= tk.value() * 4294967297,
+                tk.value() >= tv * kv;
+        let sv1 = b1.value() + b2.value() + 2;
+        assert(ns1.value() >= nv * sv1) by (nonlinear_arith)
+            requires ns1.value() >= nv * s1.value(), s1.value() >= sv1, nv >= 0;
+        assert(tv * kv * 4294967297 + 6442450944 >= 0) by (nonlinear_arith) requires tv >= 0, kv >= 1;
+        assert(nv * sv1 >= 0) by (nonlinear_arith) requires nv >= 0, sv1 >= 0;
+        assert(y.value() >= nv * sv1 * (tv * kv * 4294967297 + 6442450944)) by (nonlinear_arith)
+            requires y.value() >= ns1.value() * inner.value(), ns1.value() >= nv * sv1,
+                inner.value() >= tv * kv * 4294967297 + 6442450944, nv * sv1 >= 0,
+                tv * kv * 4294967297 + 6442450944 >= 0;
+        vstd::arithmetic::power2::lemma2_to64_rest();
+        assert(pow2(33) == 8589934592) by { vstd::arithmetic::power2::lemma2_to64(); }
+        if let Some(r) = res {
+            assert(r.value() >= z.value() + 1 + k2v);
+            assert(8589934592 * (r.value() - 1 - k2v) >= nv * sv1 * (tv * kv * 4294967297 + 6442450944))
+                by (nonlinear_arith)
+                requires r.value() - 1 - k2v >= z.value(), z.value() * 8589934592 >= y.value(),
+                    y.value() >= nv * sv1 * (tv * kv * 4294967297 + 6442450944);
+        }
+    }
+    res
+}
+
+/// The noise added by key switching with k digits of at most db, key errors
+/// of at most be, a secret of at most sb, and a special modulus p >= 2^pe:
+/// 2^pe (r - 1 - n S) >= k (n db be).
+pub(crate) fn key_switching(k: UpperBound, n: UpperBound, db: UpperBound, be: UpperBound, sb: UpperBound, pe: u32)
+    -> (res: Option<UpperBound>)
+    ensures res matches Some(r) ==>
+        pow2(pe as nat) * (r.value() - 1 - n.value() * sb.value())
+            >= k.value() * (n.value() * db.value() * be.value()),
+{
+    let n_d = try_some!(n.mul(db));
+    let ndb = try_some!(n_d.mul(be));
+    let x = try_some!(k.mul(ndb));
+    let y = try_some!(x.div_pow2_ceil(pe));
+    let ns = try_some!(n.mul(sb));
+    let z = try_some!(y.add(UpperBound::from_u64(1)));
+    let res = z.add(ns);
+    proof {
+        value_nonneg(n); value_nonneg(db); value_nonneg(be); value_nonneg(k); value_nonneg(n_d);
+        value_nonneg(ndb);
+        let (kv, nv, dv, ev) = (k.value(), n.value(), db.value(), be.value());
+        assert(ndb.value() >= nv * dv * ev) by (nonlinear_arith)
+            requires ndb.value() >= n_d.value() * ev, n_d.value() >= nv * dv, ev >= 0;
+        assert(x.value() >= kv * (nv * dv * ev)) by (nonlinear_arith)
+            requires x.value() >= kv * ndb.value(), ndb.value() >= nv * dv * ev, kv >= 0;
+        lemma_pow2_pos(pe as nat);
+        if let Some(r) = res {
+            assert(pow2(pe as nat) * (r.value() - 1 - nv * sb.value()) >= kv * (nv * dv * ev))
+                by (nonlinear_arith)
+                requires r.value() >= y.value() + 1 + ns.value(), ns.value() >= nv * sb.value(),
+                    y.value() * pow2(pe as nat) >= x.value(), x.value() >= kv * (nv * dv * ev),
+                    pow2(pe as nat) > 0;
+        }
+    }
+    res
+}
+
+/// The bound after switching down by the modulus ql:
+/// 2 ql r >= 2 b + 2 (ql - 1) + ql (1 + n S).
+pub(crate) fn switch_down(b: UpperBound, ql: u64, n: UpperBound, sb: UpperBound) -> (res: Option<UpperBound>)
+    requires ql >= 1,
+    ensures res matches Some(r) ==>
+        2 * ql * r.value() >= 2 * b.value() + 2 * (ql - 1) + ql * (1 + n.value() * sb.value()),
+{
+    let c1 = try_some!(b.div_ceil(ql));
+    let ns = try_some!(n.mul(sb));
+    let k = try_some!(ns.add(UpperBound::from_u64(1)));
+    let c2 = try_some!(k.div_pow2_ceil(1));
+    let c = try_some!(c1.add(c2));
+    let res = c.add(UpperBound::from_u64(1));
+    proof {
+        assert(pow2(1) == 2) by { vstd::arithmetic::power2::lemma2_to64(); }
+        if let Some(r) = res {
+            let nsv = n.value() * sb.value();
+            assert(2 * ql * r.value() >= 2 * b.value() + 2 * (ql - 1) + ql * (1 + nsv)) by (nonlinear_arith)
+                requires r.value() >= c1.value() + c2.value() + 1, ql * c1.value() >= b.value(),
+                    c2.value() * 2 >= k.value(), k.value() >= nsv + 1, ql >= 1;
+        }
+    }
+    res
 }
 } // verus!
