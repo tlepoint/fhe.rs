@@ -242,15 +242,15 @@ pub open spec fn prod_coeff(a: Seq<int>, b: Seq<int>, n: int, e: int) -> int {
     sum(|i: int| ext(a, n, i) * ext(b, n, e - i), 0, n)
 }
 
-pub open spec fn pmul(a: Seq<int>, b: Seq<int>, n: int) -> Seq<int> {
+pub open spec fn poly_mul(a: Seq<int>, b: Seq<int>, n: int) -> Seq<int> {
     Seq::new(n as nat, |k: int| prod_coeff(a, b, n, k))
 }
 
-pub open spec fn padd(a: Seq<int>, b: Seq<int>, n: int) -> Seq<int> {
+pub open spec fn poly_add(a: Seq<int>, b: Seq<int>, n: int) -> Seq<int> {
     Seq::new(n as nat, |k: int| a[k] + b[k])
 }
 
-pub open spec fn pscale(c: int, a: Seq<int>, n: int) -> Seq<int> {
+pub open spec fn poly_scale(c: int, a: Seq<int>, n: int) -> Seq<int> {
     Seq::new(n as nat, |k: int| c * a[k])
 }
 
@@ -271,26 +271,26 @@ pub proof fn prod_coeff_antiperiodic(a: Seq<int>, b: Seq<int>, n: int, e: int)
 
 pub proof fn ext_mul(a: Seq<int>, b: Seq<int>, n: int, e: int)
     requires n > 0,
-    ensures ext(pmul(a, b, n), n, e) == prod_coeff(a, b, n, e),
+    ensures ext(poly_mul(a, b, n), n, e) == prod_coeff(a, b, n, e),
 {
     let p = |k: int| prod_coeff(a, b, n, k);
     assert forall|i: int| #[trigger] p(i) == -p(i + n) by {
         prod_coeff_antiperiodic(a, b, n, i);
     }
     ext_of_antiperiodic(p, n, e);
-    assert(pmul(a, b, n) == Seq::new(n as nat, |k: int| p(k)));
+    assert(poly_mul(a, b, n) == Seq::new(n as nat, |k: int| p(k)));
 }
 
 pub proof fn ext_add(a: Seq<int>, b: Seq<int>, n: int, e: int)
     requires is_poly(a, n), is_poly(b, n),
-    ensures ext(padd(a, b, n), n, e) == ext(a, n, e) + ext(b, n, e),
+    ensures ext(poly_add(a, b, n), n, e) == ext(a, n, e) + ext(b, n, e),
 {
     vstd::arithmetic::div_mod::lemma_mod_bound(e, n);
 }
 
 pub proof fn ext_scale(c: int, a: Seq<int>, n: int, e: int)
     requires is_poly(a, n),
-    ensures ext(pscale(c, a, n), n, e) == c * ext(a, n, e),
+    ensures ext(poly_scale(c, a, n), n, e) == c * ext(a, n, e),
 {
     vstd::arithmetic::div_mod::lemma_mod_bound(e, n);
     assert(c * (-a[e % n]) == -(c * a[e % n])) by (nonlinear_arith);
@@ -325,7 +325,7 @@ pub proof fn prod_coeff_window(a: Seq<int>, b: Seq<int>, n: int, e: int, r: int,
 /// The product is commutative.
 pub proof fn mul_commutative(a: Seq<int>, b: Seq<int>, n: int)
     requires n > 0,
-    ensures pmul(a, b, n) == pmul(b, a, n),
+    ensures poly_mul(a, b, n) == poly_mul(b, a, n),
 {
     assert forall|e: int| 0 <= e < n implies
         #[trigger] prod_coeff(a, b, n, e) == prod_coeff(b, a, n, e) by {
@@ -341,7 +341,7 @@ pub proof fn mul_commutative(a: Seq<int>, b: Seq<int>, n: int)
         prod_coeff_window(b, a, n, e, e - n + 1, f);
         assert(e - n + 1 + n == e + 1);
     }
-    assert(pmul(a, b, n) =~= pmul(b, a, n));
+    assert(poly_mul(a, b, n) =~= poly_mul(b, a, n));
 }
 
 /// The summand of both sides of associativity.
@@ -352,9 +352,9 @@ pub open spec fn triple(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int, e: int, m
 /// ((a b) c)_e = sum_m sum_i a(i) b(m - i) c(e - m).
 proof fn assoc_left(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int, e: int, g: spec_fn(int, int) -> int)
     requires n > 0, forall|m: int, i: int| #[trigger] g(m, i) == triple(a, b, c, n, e, m, i),
-    ensures prod_coeff(pmul(a, b, n), c, n, e) == sum(|m: int| row(g, m, n), 0, n),
+    ensures prod_coeff(poly_mul(a, b, n), c, n, e) == sum(|m: int| row(g, m, n), 0, n),
 {
-    let lhs = |m: int| ext(pmul(a, b, n), n, m) * ext(c, n, e - m);
+    let lhs = |m: int| ext(poly_mul(a, b, n), n, m) * ext(c, n, e - m);
     let rows = |m: int| row(g, m, n);
     assert forall|m: int| 0 <= m < n implies #[trigger] lhs(m) == rows(m) by {
         ext_mul(a, b, n, m);
@@ -375,9 +375,9 @@ proof fn assoc_left(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int, e: int, g: sp
 /// (a (b c))_e = sum_i sum_m a(i) b(m - i) c(e - m).
 proof fn assoc_right(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int, e: int, g: spec_fn(int, int) -> int)
     requires n > 0, forall|m: int, i: int| #[trigger] g(m, i) == triple(a, b, c, n, e, m, i),
-    ensures prod_coeff(a, pmul(b, c, n), n, e) == sum(|i: int| col(g, i, n), 0, n),
+    ensures prod_coeff(a, poly_mul(b, c, n), n, e) == sum(|i: int| col(g, i, n), 0, n),
 {
-    let rhs = |i: int| ext(a, n, i) * ext(pmul(b, c, n), n, e - i);
+    let rhs = |i: int| ext(a, n, i) * ext(poly_mul(b, c, n), n, e - i);
     let cols = |i: int| col(g, i, n);
     assert forall|i: int| 0 <= i < n implies #[trigger] cols(i) == rhs(i) by {
         ext_mul(b, c, n, e - i);
@@ -403,28 +403,28 @@ proof fn assoc_right(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int, e: int, g: s
 /// The product is associative.
 pub proof fn mul_associative(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int)
     requires n > 0,
-    ensures pmul(pmul(a, b, n), c, n) == pmul(a, pmul(b, c, n), n),
+    ensures poly_mul(poly_mul(a, b, n), c, n) == poly_mul(a, poly_mul(b, c, n), n),
 {
     assert forall|e: int| 0 <= e < n implies
-        #[trigger] prod_coeff(pmul(a, b, n), c, n, e) == prod_coeff(a, pmul(b, c, n), n, e) by {
+        #[trigger] prod_coeff(poly_mul(a, b, n), c, n, e) == prod_coeff(a, poly_mul(b, c, n), n, e) by {
         let g = |m: int, i: int| triple(a, b, c, n, e, m, i);
         assoc_left(a, b, c, n, e, g);
         assoc_right(a, b, c, n, e, g);
         sum_swap(g, n, n);
     }
-    assert(pmul(pmul(a, b, n), c, n) =~= pmul(a, pmul(b, c, n), n));
+    assert(poly_mul(poly_mul(a, b, n), c, n) =~= poly_mul(a, poly_mul(b, c, n), n));
 }
 
 /// The product distributes over addition.
 pub proof fn mul_distributive(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int)
     requires is_poly(a, n), is_poly(b, n), is_poly(c, n),
-    ensures pmul(a, padd(b, c, n), n) == padd(pmul(a, b, n), pmul(a, c, n), n),
+    ensures poly_mul(a, poly_add(b, c, n), n) == poly_add(poly_mul(a, b, n), poly_mul(a, c, n), n),
 {
     assert forall|e: int| 0 <= e < n implies
-        prod_coeff(a, padd(b, c, n), n, e) == prod_coeff(a, b, n, e) + prod_coeff(a, c, n, e) by {
+        prod_coeff(a, poly_add(b, c, n), n, e) == prod_coeff(a, b, n, e) + prod_coeff(a, c, n, e) by {
         let f = |i: int| ext(a, n, i) * ext(b, n, e - i);
         let g = |i: int| ext(a, n, i) * ext(c, n, e - i);
-        let h = |i: int| ext(a, n, i) * ext(padd(b, c, n), n, e - i);
+        let h = |i: int| ext(a, n, i) * ext(poly_add(b, c, n), n, e - i);
         assert forall|i: int| 0 <= i < n implies #[trigger] h(i) == f(i) + g(i) by {
             ext_add(b, c, n, e - i);
             assert(ext(a, n, i) * (ext(b, n, e - i) + ext(c, n, e - i))
@@ -433,18 +433,18 @@ pub proof fn mul_distributive(a: Seq<int>, b: Seq<int>, c: Seq<int>, n: int)
         }
         sum_add(f, g, h, 0, n);
     }
-    assert(pmul(a, padd(b, c, n), n) =~= padd(pmul(a, b, n), pmul(a, c, n), n));
+    assert(poly_mul(a, poly_add(b, c, n), n) =~= poly_add(poly_mul(a, b, n), poly_mul(a, c, n), n));
 }
 
 /// Scalars move out of products.
 pub proof fn mul_scale(a: Seq<int>, k: int, b: Seq<int>, n: int)
     requires is_poly(a, n), is_poly(b, n),
-    ensures pmul(a, pscale(k, b, n), n) == pscale(k, pmul(a, b, n), n),
+    ensures poly_mul(a, poly_scale(k, b, n), n) == poly_scale(k, poly_mul(a, b, n), n),
 {
     assert forall|e: int| 0 <= e < n implies
-        prod_coeff(a, pscale(k, b, n), n, e) == k * prod_coeff(a, b, n, e) by {
+        prod_coeff(a, poly_scale(k, b, n), n, e) == k * prod_coeff(a, b, n, e) by {
         let f = |i: int| ext(a, n, i) * ext(b, n, e - i);
-        let h = |i: int| ext(a, n, i) * ext(pscale(k, b, n), n, e - i);
+        let h = |i: int| ext(a, n, i) * ext(poly_scale(k, b, n), n, e - i);
         assert forall|i: int| 0 <= i < n implies #[trigger] h(i) == k * f(i) by {
             ext_scale(k, b, n, e - i);
             assert(ext(a, n, i) * (k * ext(b, n, e - i)) == k * (ext(a, n, i) * ext(b, n, e - i)))
@@ -452,7 +452,7 @@ pub proof fn mul_scale(a: Seq<int>, k: int, b: Seq<int>, n: int)
         }
         sum_scale(f, h, k, 0, n);
     }
-    assert(pmul(a, pscale(k, b, n), n) =~= pscale(k, pmul(a, b, n), n));
+    assert(poly_mul(a, poly_scale(k, b, n), n) =~= poly_scale(k, poly_mul(a, b, n), n));
 }
 
 // ---------------------------------------------------------------------------
@@ -480,9 +480,9 @@ pub proof fn ext_bounded(a: Seq<int>, n: int, bound: int, e: int)
 /// ||a * b||_inf <= ||a||_1 ||b||_inf.
 pub proof fn mul_bound_l1(a: Seq<int>, b: Seq<int>, n: int, bb: int)
     requires is_poly(a, n), is_poly(b, n), bounded(b, n, bb),
-    ensures bounded(pmul(a, b, n), n, l1(a, n) * bb),
+    ensures bounded(poly_mul(a, b, n), n, l1(a, n) * bb),
 {
-    assert forall|e: int| 0 <= e < n implies abs(#[trigger] pmul(a, b, n)[e]) <= l1(a, n) * bb by {
+    assert forall|e: int| 0 <= e < n implies abs(#[trigger] poly_mul(a, b, n)[e]) <= l1(a, n) * bb by {
         let f = |i: int| ext(a, n, i) * ext(b, n, e - i);
         let g = |i: int| bb * abs(a[i]);
         assert forall|i: int| 0 <= i < n implies abs(#[trigger] f(i)) <= g(i) by {
@@ -495,7 +495,7 @@ pub proof fn mul_bound_l1(a: Seq<int>, b: Seq<int>, n: int, bb: int)
         sum_bound(f, g, 0, n);
         let h = |i: int| abs(a[i]);
         sum_scale(h, g, bb, 0, n);
-        assert(pmul(a, b, n)[e] == sum(f, 0, n));
+        assert(poly_mul(a, b, n)[e] == sum(f, 0, n));
         assert(l1(a, n) == sum(h, 0, n));
         assert(l1(a, n) * bb == bb * l1(a, n)) by (nonlinear_arith);
     }
@@ -516,7 +516,7 @@ pub proof fn l1_bound(a: Seq<int>, n: int, ab: int)
 /// ||a * b||_inf <= n ||a||_inf ||b||_inf.
 pub proof fn mul_bound(a: Seq<int>, b: Seq<int>, n: int, ab: int, bb: int)
     requires is_poly(a, n), is_poly(b, n), bounded(a, n, ab), bounded(b, n, bb), bb >= 0,
-    ensures bounded(pmul(a, b, n), n, n * ab * bb),
+    ensures bounded(poly_mul(a, b, n), n, n * ab * bb),
 {
     mul_bound_l1(a, b, n, bb);
     l1_bound(a, n, ab);
