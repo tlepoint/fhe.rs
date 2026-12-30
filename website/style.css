@@ -126,3 +126,15 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 @media (max-width: 480px) {
   nav a[href="#start"] { display: none; }
 }
+
+/* A closed iPhone Duo, or an open one showing two pages side by side: as wide as
+   other phones but much shorter. Compact the introduction so that the diagram
+   fits on the first screen. The width range leaves other iPhones (375px, or
+   390px and up) alone, because their toolbars can make them this short too. */
+@media (min-width: 376px) and (max-width: 389px) and (max-height: 620px) {
+  nav { padding: 8px 0 12px; }
+  .intro { gap: 18px; }
+  h1 { margin-bottom: 10px; font-size: 36px; }
+  .intro p { margin-bottom: 14px; font-size: 16px; line-height: 1.45; }
+  .buttons a { min-height: 44px; }
+}
