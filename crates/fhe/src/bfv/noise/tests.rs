@@ -1,4 +1,4 @@
-use super::{NoiseBound, from_biguint, to_biguint};
+use super::{NoiseBound, UpperBound, from_biguint, to_biguint};
 use crate::Error;
 use crate::bfv::{Ciphertext, Encoding, Parameters, Plaintext, PublicKey, SecretKey};
 use crate::error::NoiseBoundError;
@@ -360,4 +360,64 @@ fn rejects_mismatched_inputs() {
         NoiseBound::fresh_public_key(&par, 0, 0),
         Err(Error::NoiseBound(NoiseBoundError::NoKeyParties))
     ));
+}
+
+#[test]
+fn accessors_and_plaintext_mismatch() {
+    let par = Parameters::test_parameters(3, 16);
+    let other = Parameters::test_parameters(2, 16);
+    let bound = NoiseBound::fresh_secret_key(&par, 1).unwrap();
+    assert_eq!(bound.level(), 1);
+    assert!(Parameters::compatible(bound.parameters(), &par));
+    let pt = Plaintext::zero(&other, 0).unwrap();
+    assert!(matches!(
+        bound.multiply_plaintext(&pt),
+        Err(Error::ParameterMismatch { .. })
+    ));
+    // A multiparty public key is looser than a single-party one.
+    let single = NoiseBound::fresh_public_key(&par, 0, 1).unwrap();
+    let three = NoiseBound::fresh_public_key(&par, 0, 3).unwrap();
+    assert!(three.infinity_bound() > single.infinity_bound());
+}
+
+#[test]
+fn overflow_is_reported() {
+    let par = Parameters::test_parameters(3, 16);
+    let mut bound = NoiseBound::fresh_secret_key(&par, 0).unwrap();
+    bound.bound = UpperBound {
+        mantissa: u64::MAX,
+        exponent: u32::MAX,
+    };
+    for result in [
+        bound.negate(),
+        bound.add_plaintext(),
+        bound.add(&bound),
+        bound.multiply_secret_plaintext(),
+    ] {
+        assert_eq!(result, Err(Error::NoiseBound(NoiseBoundError::Overflow)));
+    }
+    assert!(!bound.is_decryptable().unwrap());
+}
+
+fn exact(x: UpperBound) -> BigUint {
+    to_biguint(x)
+}
+
+proptest! {
+    #[test]
+    fn upper_bound_arithmetic_rounds_up(
+        (m1, e1) in (any::<u64>(), 0u32..200),
+        (m2, e2) in (any::<u64>(), 0u32..200),
+    ) {
+        let a = UpperBound { mantissa: m1, exponent: e1 };
+        let b = UpperBound { mantissa: m2, exponent: e2 };
+        let sum = exact(a.add(b).unwrap());
+        prop_assert!(sum >= exact(a) + exact(b));
+        let product = exact(a.mul(b).unwrap());
+        prop_assert!(product >= exact(a) * exact(b));
+        // Rounding up costs at most a factor 1 + 2^-62.
+        let limit = |x: BigUint| &x + (&x >> 62u32) + (BigUint::from(1u32) << (e1.max(e2) + 1));
+        prop_assert!(sum <= limit(exact(a) + exact(b)));
+        prop_assert!(product <= limit(exact(a) * exact(b)) + (BigUint::from(1u32) << (e1 + e2 + 1)));
+    }
 }
