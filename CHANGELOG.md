@@ -3,6 +3,20 @@
 Notable changes to `fhe`, `fhe-math` and `fhe-util`. Notes for earlier versions
 are on the [releases page](https://github.com/tlepoint/fhe.rs/releases).
 
+## [Unreleased]
+
+### Added
+
+- `bfv::evaluation::NoiseBound`: a public worst-case bound on the noise of a
+  BFV ciphertext, updated alongside a circuit without the secret key. It holds
+  for every plaintext, ciphertext and order of operations, including inputs
+  chosen by an attacker as in the attacks of Choe, Kang and Stehlé (ePrint
+  2026/2546). Each bound is proved with Verus; see
+  [verification/noise-bounds.md](verification/noise-bounds.md). This release
+  covers fresh encryption, addition, subtraction, negation, and adding and
+  multiplying plaintexts. Ciphertext multiplication, key switching and modulus
+  switching come next.
+
 ## [0.2.0] - 2026-12-27
 
 This release fixes incorrect decryptions and timing leaks in 0.1.1, and

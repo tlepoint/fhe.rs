@@ -11,6 +11,7 @@ mod ciphertext;
 pub mod context;
 mod encoding;
 mod keys;
+mod noise;
 mod ops;
 mod parameters;
 mod plaintext;
@@ -36,6 +37,7 @@ pub mod evaluation {
     pub use super::keys::{
         EvaluationKey, EvaluationKeyBuilder, RelinearizationKey, RelinearizationKeyBuilder,
     };
+    pub use super::noise::NoiseBound;
     pub use super::ops::{
         CiphertextProductAccumulator, DotProductScalarWorkspace, MultiplicationPlan,
         MultiplicationPlanBuilder, MultiplicationScaling, PreparedMultiplicand, dot_product_scalar,
