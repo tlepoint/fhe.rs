@@ -71,6 +71,10 @@ pub enum Error {
     /// A multiparty BFV protocol error.
     #[error("Multiparty protocol error: {0}")]
     Multiparty(#[from] MultipartyError),
+
+    /// A public noise bound error.
+    #[error("Noise bound error: {0}")]
+    NoiseBound(#[from] NoiseBoundError),
 }
 
 /// Identifies the role of an object in a parameter mismatch.
@@ -89,6 +93,7 @@ pub enum ParameterSource {
     RelinearizationKey,
     MultiplicationPlan,
     NoiseFlooding,
+    NoiseBound,
 }
 
 /// Ciphertext validation failures.
@@ -251,6 +256,21 @@ pub enum MultipartyError {
         "Flooding noise needs {noise_bits} bits, but the ciphertext modulus only permits {maximum_bits}"
     )]
     FloodingNoiseTooLarge { noise_bits: u64, maximum_bits: u64 },
+}
+
+/// Public noise bound failures.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[expect(missing_docs, reason = "error variants are documented inline")]
+#[non_exhaustive]
+pub enum NoiseBoundError {
+    #[error("The noise bound exceeds the representable range")]
+    Overflow,
+
+    #[error("A public key needs at least one key party")]
+    NoKeyParties,
+
+    #[error("A noise bound of {bound_bits} bits does not guarantee correct decryption")]
+    NotDecryptable { bound_bits: u64 },
 }
 
 /// Separate enum for errors arising from serialization.

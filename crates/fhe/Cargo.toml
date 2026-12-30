@@ -11,6 +11,9 @@ version = "0.2.0"
 [lints]
 workspace = true
 
+[package.metadata.verus]
+verify = true
+
 [lib]
 bench = false # Disable default bench (we use criterion)
 
@@ -33,6 +36,7 @@ zeroize.workspace = true
 zeroize_derive.workspace = true
 ndarray.workspace = true
 thiserror.workspace = true
+vstd.workspace = true
 
 [dev-dependencies]
 clap.workspace = true
@@ -43,6 +47,7 @@ indicatif.workspace = true
 itertools.workspace = true
 log.workspace = true
 ndarray.workspace = true
+proptest.workspace = true
 rand.workspace = true
 
 [[bench]]

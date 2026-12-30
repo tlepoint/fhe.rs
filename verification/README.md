@@ -99,6 +99,11 @@ integer kernel of `RnsScaler::scale`, on the 256-bit accumulator verified in
 [`accuracy.rs`](../crates/fhe-math/src/rns/scaler/accuracy.rs) bounds the distance
 between its result and exact rational scaling.
 
+[`fhe/src/bfv/noise`](../crates/fhe/src/bfv/noise) proves public worst-case
+bounds on the noise of BFV ciphertexts: one theorem per homomorphic operation,
+on a model of BFV over the integers, and the arithmetic of `NoiseBound`. See
+[noise-bounds.md](noise-bounds.md).
+
 ## Run the proof
 
 Use the pinned [Verus 0.2026.12.20.7c69201 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.20.7c69201)
@@ -115,12 +120,12 @@ From the repository root:
 
 ```sh
 verus --version
-cargo verus verify --fwd-verus-args-to roots -p fhe-util -p fhe-math --locked -- --no-cheating
+cargo verus verify --fwd-verus-args-to roots -p fhe-util -p fhe-math -p fhe --locked -- --no-cheating
 ```
 
-Both crates opt in through `[package.metadata.verus] verify = true`.
+The three crates opt in through `[package.metadata.verus] verify = true`.
 Cargo Verus checks `fhe-util`, exports its contracts as `.vir` metadata, and
-imports them when checking `fhe-math`. Serialization uses the ordinary
+imports them when checking `fhe-math`, then `fhe`. Serialization uses the ordinary
 `fhe_util::packing` dependency path in both proof and production builds.
 There is no source include outside either crate's package. Source releases
 include the annotations; downstream Verus builds regenerate their metadata
@@ -134,18 +139,18 @@ layout locally, extract both `cargo package` archives into a temporary workspace
 and patch its `fhe-util` dependency to the extracted package, then run the same
 verification command there. This does not require files from the original checkout.
 
-The expected project results are `68 verified, 0 errors` for `fhe-util` and
+The expected project results are `68 verified, 0 errors` for `fhe-util`,
 `537 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`536`
-elsewhere). Counts include proof lemmas, local assertions, and loops, not
+elsewhere), and `147 verified, 0 errors` for `fhe`. Counts include proof lemmas, local assertions, and loops, not
 just API functions. The first run also checks the pinned `vstd` dependency.
 On x86 Linux, check both reducer implementations:
 
 ```sh
-cargo verus verify --fwd-verus-args-to roots -p fhe-util -p fhe-math --locked -- --no-cheating -C target-feature=-avx2
-cargo verus verify --fwd-verus-args-to roots -p fhe-util -p fhe-math --locked -- --no-cheating -C target-feature=+avx2
+cargo verus verify --fwd-verus-args-to roots -p fhe-util -p fhe-math -p fhe --locked -- --no-cheating -C target-feature=-avx2
+cargo verus verify --fwd-verus-args-to roots -p fhe-util -p fhe-math -p fhe --locked -- --no-cheating -C target-feature=+avx2
 ```
 
-Select **both** project crates as roots when forwarding `--no-cheating` to
+Select **all three** project crates as roots when forwarding `--no-cheating` to
 roots. It rejects assumptions, admits, and unchecked external bodies in the
 verified project code. Do not forward it to `vstd`: the standard-library
 specifications intentionally contain axioms and external specifications.

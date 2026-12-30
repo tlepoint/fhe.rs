@@ -510,10 +510,12 @@ dependencies = [
  "ndarray",
  "num-bigint",
  "num-traits",
+ "proptest",
  "prost",
  "rand 0.10.5",
  "rand_chacha 0.10.1",
  "thiserror",
+ "vstd",
  "zeroize",
  "zeroize_derive",
 ]
