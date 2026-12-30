@@ -38,7 +38,7 @@ rand = "^0.10.5"
 rand_chacha = "^0.10.1"
 sha2 = "^0.11.2"
 thiserror = "^2.0.24"
-vstd = { version = "=0.0.0-2026-12-20-0236", default-features = false, features = ["std"] }
+vstd = { version = "=0.0.0-2026-12-27-0304", default-features = false, features = ["std"] }
 zeroize = "^1.9.2"
 zeroize_derive = "^1.5.0"
 
