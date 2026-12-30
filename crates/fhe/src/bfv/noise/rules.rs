@@ -31,14 +31,14 @@ pub open spec fn center(x: int, q: int) -> int {
 /// x and y are congruent modulo q.
 pub open spec fn cong(x: int, y: int, q: int) -> bool { (x - y) % q == 0 }
 
-proof fn cong_witness(x: int, y: int, q: int)
+pub(crate) proof fn cong_witness(x: int, y: int, q: int)
     requires q > 0, cong(x, y, q),
     ensures x == y + q * ((x - y) / q),
 {
     lemma_fundamental_div_mod(x - y, q);
 }
 
-proof fn cong_from_witness(x: int, y: int, q: int, k: int)
+pub(crate) proof fn cong_from_witness(x: int, y: int, q: int, k: int)
     requires q > 0, x == y + q * k,
     ensures cong(x, y, q),
 {
@@ -237,7 +237,7 @@ pub proof fn noise_witness(ph: Seq<int>, m: Seq<int>, q: int, t: int, n: int)
     }
 }
 
-proof fn bounded_add(a: Seq<int>, b: Seq<int>, n: int, x: int, y: int)
+pub(crate) proof fn bounded_add(a: Seq<int>, b: Seq<int>, n: int, x: int, y: int)
     requires is_poly(a, n), is_poly(b, n), bounded(a, n, x), bounded(b, n, y),
     ensures bounded(poly_add(a, b, n), n, x + y),
 {
@@ -246,7 +246,7 @@ proof fn bounded_add(a: Seq<int>, b: Seq<int>, n: int, x: int, y: int)
     }
 }
 
-proof fn bounded_scale(k: int, a: Seq<int>, n: int, x: int)
+pub(crate) proof fn bounded_scale(k: int, a: Seq<int>, n: int, x: int)
     requires is_poly(a, n), bounded(a, n, x), k == 1 || k == -1,
     ensures bounded(poly_scale(k, a, n), n, x),
 {
@@ -651,7 +651,7 @@ pub open spec fn encode_rest(m: Seq<int>, q: int, t: int, n: int) -> Seq<int> {
     Seq::new(n as nat, |i: int| (q * m[i]) % t)
 }
 
-proof fn encode_exact(m: Seq<int>, q: int, t: int, n: int)
+pub(crate) proof fn encode_exact(m: Seq<int>, q: int, t: int, n: int)
     requires params(q, t, n), is_poly(m, n),
     ensures
         poly_scale(t, encode(m, q, t, n), n)
@@ -670,7 +670,7 @@ proof fn encode_exact(m: Seq<int>, q: int, t: int, n: int)
     }
 }
 
-proof fn l1_nonneg(a: Seq<int>, n: int)
+pub(crate) proof fn l1_nonneg(a: Seq<int>, n: int)
     requires is_poly(a, n),
     ensures l1(a, n) >= 0,
 {

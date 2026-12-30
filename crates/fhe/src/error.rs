@@ -271,6 +271,18 @@ pub enum NoiseBoundError {
 
     #[error("A noise bound of {bound_bits} bits does not guarantee correct decryption")]
     NotDecryptable { bound_bits: u64 },
+
+    #[error("The operation needs a ciphertext with {expected} parts, not {actual}")]
+    PartCount { expected: usize, actual: usize },
+
+    #[error("Key switching bounds are only proved for keys of a single party")]
+    MultipartyKeySwitching,
+
+    #[error("Only the default multiplication scaling and extended basis are supported")]
+    UnsupportedMultiplicationPlan,
+
+    #[error("The extended basis is too small for the proved multiplication bound")]
+    ExtendedBasisTooSmall,
 }
 
 /// Separate enum for errors arising from serialization.

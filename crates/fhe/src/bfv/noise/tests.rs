@@ -1,7 +1,11 @@
 use super::{NoiseBound, UpperBound, from_biguint, to_biguint};
 use crate::Error;
+use crate::bfv::evaluation::{
+    EvaluationKey, MultiplicationPlan, MultiplicationScaling, RelinearizationKey,
+};
 use crate::bfv::{Ciphertext, Encoding, Parameters, Plaintext, PublicKey, SecretKey};
 use crate::error::NoiseBoundError;
+use fhe_math::rns::ScalingFactor;
 use fhe_math::rq::{Ntt, Poly, PowerBasis};
 use num_bigint::BigUint;
 use proptest::prelude::*;
@@ -15,8 +19,13 @@ fn exact_noise(sk: &SecretKey, ct: &Ciphertext, m: &[u64]) -> BigUint {
     let s = Poly::<PowerBasis>::from_signed_coefficients(&sk.coeffs, ct.c[0].ctx())
         .unwrap()
         .into_ntt();
-    let mut phase = &ct.c[1] * &s;
-    phase += &ct.c[0];
+    // c0 + c1 s + c2 s^2 + ...
+    let mut phase = ct.c[0].clone();
+    let mut power = s.clone();
+    for c in &ct.c[1..] {
+        phase += &(c * &power);
+        power = &power * &s;
+    }
     phase -= &pt.to_poly();
     let q = phase.ctx().modulus().clone();
     Vec::<BigUint>::from(&phase.into_power_basis())
@@ -27,6 +36,7 @@ fn exact_noise(sk: &SecretKey, ct: &Ciphertext, m: &[u64]) -> BigUint {
 }
 
 /// A ciphertext paired with its message and its public bound.
+#[derive(Clone)]
 struct Tracked {
     ct: Ciphertext,
     m: Vec<u64>,
@@ -63,7 +73,7 @@ fn mul_messages(a: &[u64], b: &[u64], t: u64) -> Vec<u64> {
     let mut out = vec![0u64; n];
     for (i, &x) in a.iter().enumerate() {
         for (j, &y) in b.iter().enumerate() {
-            let p = x * y % t;
+            let p = (u128::from(x) * u128::from(y) % u128::from(t)) as u64;
             let k = (i + j) % n;
             out[k] = if i + j < n {
                 (out[k] + p) % t
@@ -355,7 +365,7 @@ fn rejects_mismatched_inputs() {
     let pt = Plaintext::zero(&par, 1).unwrap();
     assert!(a.multiply_plaintext(&pt).is_err());
     assert!(NoiseBound::fresh_secret_key(&par, 3).is_err());
-    assert!(NoiseBound::fresh_public_key(&par, 1, 1).is_err());
+    assert!(NoiseBound::fresh_public_key(&par, 3, 1).is_err());
     assert!(matches!(
         NoiseBound::fresh_public_key(&par, 0, 0),
         Err(Error::NoiseBound(NoiseBoundError::NoKeyParties))
@@ -419,5 +429,482 @@ proptest! {
         let limit = |x: BigUint| &x + (&x >> 62u32) + (BigUint::from(1u32) << (e1.max(e2) + 1));
         prop_assert!(sum <= limit(exact(a) + exact(b)));
         prop_assert!(product <= limit(exact(a) * exact(b)) + (BigUint::from(1u32) << (e1 + e2 + 1)));
+    }
+}
+
+/// The image of m under X -> X^k, in Z_t[X] / (X^n + 1).
+fn substitute_message(m: &[u64], k: usize, t: u64) -> Vec<u64> {
+    let n = m.len();
+    let mut out = vec![0u64; n];
+    for (i, &x) in m.iter().enumerate() {
+        let j = i * k % (2 * n);
+        if j < n {
+            out[j] = (out[j] + x) % t;
+        } else {
+            out[j - n] = (out[j - n] + t - x) % t;
+        }
+    }
+    out
+}
+
+fn add_messages(a: &[u64], b: &[u64], t: u64) -> Vec<u64> {
+    a.iter().zip(b).map(|(x, y)| (x + y) % t).collect()
+}
+
+/// A fresh encryption at `level` under the secret key or the public key.
+fn encrypt_at_level(
+    par: &Parameters,
+    sk: &SecretKey,
+    pk: &PublicKey,
+    level: usize,
+    public: bool,
+    rng: &mut StdRng,
+) -> Tracked {
+    let m = random_message(par, rng);
+    let pt = Plaintext::encode_at_level(par, &m, Encoding::Polynomial, level).unwrap();
+    let (ct, bound) = if public {
+        (
+            pk.encrypt(&pt, rng).unwrap(),
+            NoiseBound::fresh_public_key(par, level, 1).unwrap(),
+        )
+    } else {
+        (
+            sk.encrypt(&pt, rng).unwrap(),
+            NoiseBound::fresh_secret_key(par, level).unwrap(),
+        )
+    };
+    Tracked { ct, m, bound }
+}
+
+impl Tracked {
+    fn multiply(&self, other: &Self) -> Self {
+        let t = t_of(self.ct.parameters());
+        Tracked {
+            ct: self.ct.multiply(&other.ct).unwrap(),
+            m: mul_messages(&self.m, &other.m, t),
+            bound: self.bound.multiply(&other.bound).unwrap(),
+        }
+    }
+
+    fn square(&self) -> Self {
+        let t = t_of(self.ct.parameters());
+        Tracked {
+            ct: self.ct.square().unwrap(),
+            m: mul_messages(&self.m, &self.m, t),
+            bound: self.bound.square().unwrap(),
+        }
+    }
+
+    fn relinearize(mut self, rk: &RelinearizationKey) -> Self {
+        rk.relinearize(&mut self.ct).unwrap();
+        self.bound = self.bound.relinearize(rk).unwrap();
+        self
+    }
+
+    fn switch_down(mut self) -> Self {
+        self.ct.switch_down().unwrap();
+        self.bound = self.bound.switch_down().unwrap();
+        self
+    }
+
+    fn rotate_columns(&self, ek: &EvaluationKey, i: usize) -> Self {
+        let t = t_of(self.ct.parameters());
+        let k = ek.rot_to_gk_exponent[&i];
+        Tracked {
+            ct: ek.rotate_columns(&self.ct, i).unwrap(),
+            m: substitute_message(&self.m, k, t),
+            bound: self.bound.rotate_columns(ek, i).unwrap(),
+        }
+    }
+
+    fn rotate_rows(&self, ek: &EvaluationKey) -> Self {
+        let t = t_of(self.ct.parameters());
+        let n = self.m.len();
+        Tracked {
+            ct: ek.rotate_rows(&self.ct).unwrap(),
+            m: substitute_message(&self.m, 2 * n - 1, t),
+            bound: self.bound.rotate_rows(ek).unwrap(),
+        }
+    }
+
+    fn inner_sum(&self, ek: &EvaluationKey) -> Self {
+        let t = t_of(self.ct.parameters());
+        let n = self.m.len();
+        let mut m = self.m.clone();
+        let mut i = 1;
+        while i < n / 2 {
+            let rotated = substitute_message(&m, ek.rot_to_gk_exponent[&i], t);
+            m = add_messages(&m, &rotated, t);
+            i *= 2;
+        }
+        let rotated = substitute_message(&m, 2 * n - 1, t);
+        Tracked {
+            ct: ek.inner_sum(&self.ct).unwrap(),
+            m: add_messages(&m, &rotated, t),
+            bound: self.bound.inner_sum(ek).unwrap(),
+        }
+    }
+}
+
+#[test]
+fn products_stay_below_the_bound() {
+    for (degree, seed) in [(16usize, 3u64), (1024, 4)] {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let par = Parameters::test_parameters(4, degree);
+        let sk = SecretKey::generate(&par, &mut rng);
+        let pk = PublicKey::from_secret_key(&sk, &mut rng);
+        let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+        let a = encrypt_at_level(&par, &sk, &pk, 0, true, &mut rng);
+        let b = encrypt_at_level(&par, &sk, &pk, 0, false, &mut rng);
+        let product = a.multiply(&b);
+        assert_eq!(product.bound.parts(), 3);
+        product.check(&sk);
+        let product = product.relinearize(&rk);
+        assert_eq!(product.bound.parts(), 2);
+        product.check(&sk);
+        let squared = product.square();
+        squared.check(&sk);
+        let squared = squared.relinearize(&rk);
+        squared.check(&sk);
+        assert!(squared.bound.is_decryptable().unwrap());
+        let switched = squared.switch_down();
+        assert_eq!(switched.bound.level(), 1);
+        switched.check(&sk);
+        let cubed = switched.multiply(&a.clone().switch_down());
+        cubed.check(&sk);
+    }
+}
+
+#[test]
+fn relinearization_with_a_key_at_a_lower_level() {
+    // The key modulus is the ciphertext modulus times a special modulus P,
+    // and key switching divides by P.
+    let mut rng = StdRng::seed_from_u64(5);
+    let par = Parameters::test_parameters(4, 16);
+    let sk = SecretKey::generate(&par, &mut rng);
+    let pk = PublicKey::from_secret_key(&sk, &mut rng);
+    let rk = RelinearizationKey::builder(&sk)
+        .ciphertext_level(2)
+        .key_level(0)
+        .build(&mut rng)
+        .unwrap();
+    let a = encrypt_at_level(&par, &sk, &pk, 2, true, &mut rng);
+    let b = encrypt_at_level(&par, &sk, &pk, 2, true, &mut rng);
+    let product = a.multiply(&b).relinearize(&rk);
+    product.check(&sk);
+    // Dividing by P makes key switching almost free.
+    let same_level = RelinearizationKey::builder(&sk)
+        .ciphertext_level(2)
+        .key_level(2)
+        .build(&mut rng)
+        .unwrap();
+    let unscaled = a.multiply(&b).relinearize(&same_level);
+    unscaled.check(&sk);
+    assert!(product.bound.infinity_bound() < unscaled.bound.infinity_bound());
+}
+
+/// An encryption of `m` with the error and mask chosen to maximize the noise
+/// of a product: every error coefficient is 2 * variance and every mask
+/// coefficient is close to q / 2. An adversary gets close to such masks by
+/// adding selected encryptions of zero.
+fn skewed_encryption(par: &Parameters, sk: &SecretKey, m: &[u64]) -> Ciphertext {
+    let ctx = par.context_at_level(0).unwrap();
+    let q = ctx.modulus();
+    let half: BigUint = q >> 1usize;
+    let mask = Poly::<PowerBasis>::from_biguint_coefficients(&vec![half; par.degree()], ctx)
+        .unwrap()
+        .into_ntt();
+    let e = vec![2 * par.noise_variance() as i64; par.degree()];
+    let error = Poly::<PowerBasis>::from_signed_coefficients(&e, ctx)
+        .unwrap()
+        .into_ntt();
+    let s = Poly::<PowerBasis>::from_signed_coefficients(&sk.coeffs, ctx)
+        .unwrap()
+        .into_ntt();
+    let pt = Plaintext::encode(par, m, Encoding::Polynomial).unwrap();
+    let mut c0 = error;
+    c0 -= &(&mask * &s);
+    c0 += &pt.to_poly();
+    Ciphertext::from_components(vec![c0, mask], par).unwrap()
+}
+
+#[test]
+fn squaring_skewed_masks_stays_below_the_bound() {
+    // Choe, Kang and Stehlé skew ciphertext masks with selected encryptions
+    // of zero, then square, so that the rounding terms of the tensor product
+    // add up instead of cancelling.
+    let mut rng = StdRng::seed_from_u64(6);
+    let par = Parameters::test_parameters(4, 1024);
+    let n = par.degree();
+    let t = t_of(&par);
+    let sk = SecretKey::generate(&par, &mut rng);
+    let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+    let m = vec![t - 1; n];
+    let mut x = Tracked {
+        ct: skewed_encryption(&par, &sk, &m),
+        m,
+        bound: NoiseBound::fresh_secret_key(&par, 0).unwrap(),
+    };
+    x.check(&sk);
+    let fresh = exact_noise(&sk, &x.ct, &x.m);
+    for _ in 0..2 {
+        x = x.square();
+        x.check(&sk);
+        x = x.relinearize(&rk);
+        x.check(&sk);
+    }
+    // The noise grew by much more than a random-noise model predicts.
+    let noise = exact_noise(&sk, &x.ct, &x.m);
+    assert!(noise > fresh * BigUint::from(n as u64));
+}
+
+#[test]
+fn rotations_stay_below_the_bound() {
+    // Keys at the ciphertext level, a key at a lower level with a special
+    // modulus, and a single modulus, whose keys use a bit decomposition.
+    for (moduli, ciphertext_level, key_level) in [(3usize, 0usize, 0usize), (3, 1, 0), (1, 0, 0)] {
+        let mut rng = StdRng::seed_from_u64(7);
+        let par = Parameters::test_parameters(moduli, 16);
+        let sk = SecretKey::generate(&par, &mut rng);
+        let pk = PublicKey::from_secret_key(&sk, &mut rng);
+        let ek = EvaluationKey::builder(&sk)
+            .ciphertext_level(ciphertext_level)
+            .key_level(key_level)
+            .enable_inner_sum()
+            .enable_row_rotation()
+            .enable_column_rotation(3)
+            .build(&mut rng)
+            .unwrap();
+        let a = encrypt_at_level(&par, &sk, &pk, ciphertext_level, true, &mut rng);
+        a.rotate_rows(&ek).check(&sk);
+        a.rotate_columns(&ek, 1).check(&sk);
+        a.rotate_columns(&ek, 3).rotate_columns(&ek, 3).check(&sk);
+        a.inner_sum(&ek).check(&sk);
+    }
+}
+
+#[test]
+fn public_key_encryption_at_higher_levels() {
+    let mut rng = StdRng::seed_from_u64(8);
+    let par = Parameters::test_parameters(4, 1024);
+    let sk = SecretKey::generate(&par, &mut rng);
+    let pk = PublicKey::from_secret_key(&sk, &mut rng);
+    for level in 0..=par.max_level() {
+        let a = encrypt_at_level(&par, &sk, &pk, level, true, &mut rng);
+        assert_eq!(a.bound.level(), level);
+        a.check(&sk);
+    }
+}
+
+#[test]
+fn multiplication_plans() {
+    let mut rng = StdRng::seed_from_u64(9);
+    let par = Parameters::test_parameters(4, 16);
+    let sk = SecretKey::generate(&par, &mut rng);
+    let pk = PublicKey::from_secret_key(&sk, &mut rng);
+    let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+    let a = encrypt_at_level(&par, &sk, &pk, 0, true, &mut rng);
+    let b = encrypt_at_level(&par, &sk, &pk, 0, false, &mut rng);
+    let plan = MultiplicationPlan::builder(&par)
+        .relinearization(&rk)
+        .modulus_switching(true)
+        .build()
+        .unwrap();
+    let product = Tracked {
+        ct: plan.multiply(&a.ct, &b.ct).unwrap(),
+        m: mul_messages(&a.m, &b.m, t_of(&par)),
+        bound: a.bound.multiply_with_plan(&b.bound, &plan).unwrap(),
+    };
+    assert_eq!(product.bound.level(), 1);
+    assert_eq!(product.bound.parts(), 2);
+    product.check(&sk);
+    let squared = Tracked {
+        ct: plan.square(&a.ct).unwrap(),
+        m: mul_messages(&a.m, &a.m, t_of(&par)),
+        bound: a.bound.multiply_with_plan(&a.bound, &plan).unwrap(),
+    };
+    squared.check(&sk);
+
+    let custom = MultiplicationPlan::builder(&par)
+        .scaling(MultiplicationScaling {
+            left: ScalingFactor::one(),
+            right: ScalingFactor::one(),
+            product: ScalingFactor::new(
+                par.plaintext_modulus(),
+                par.context_at_level(0).unwrap().modulus(),
+            ),
+        })
+        .build()
+        .unwrap();
+    assert_eq!(
+        a.bound.multiply_with_plan(&b.bound, &custom),
+        Err(Error::NoiseBound(
+            NoiseBoundError::UnsupportedMultiplicationPlan
+        ))
+    );
+    let other_level = MultiplicationPlan::builder(&par).level(1).build().unwrap();
+    assert!(a.bound.multiply_with_plan(&b.bound, &other_level).is_err());
+}
+
+#[test]
+fn rejects_unsupported_operations() {
+    let mut rng = StdRng::seed_from_u64(10);
+    let par = Parameters::test_parameters(3, 16);
+    let sk = SecretKey::generate(&par, &mut rng);
+    let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+    let ek = EvaluationKey::builder(&sk)
+        .enable_row_rotation()
+        .build(&mut rng)
+        .unwrap();
+    let fresh = NoiseBound::fresh_secret_key(&par, 0).unwrap();
+    let product = fresh.square().unwrap();
+    let parts = |expected, actual| {
+        Err(Error::NoiseBound(NoiseBoundError::PartCount {
+            expected,
+            actual,
+        }))
+    };
+    assert_eq!(product.add(&fresh), parts(2, 3));
+    assert_eq!(fresh.add(&product), parts(2, 3));
+    assert_eq!(product.negate(), parts(2, 3));
+    assert_eq!(product.add_plaintext(), parts(2, 3));
+    assert_eq!(product.multiply_secret_plaintext(), parts(2, 3));
+    assert_eq!(product.square(), parts(2, 3));
+    assert_eq!(product.switch_down(), parts(2, 3));
+    assert_eq!(product.rotate_rows(&ek), parts(2, 3));
+    assert_eq!(fresh.relinearize(&rk), parts(3, 2));
+    let pt = Plaintext::zero(&par, 0).unwrap();
+    assert_eq!(product.multiply_plaintext(&pt), parts(2, 3));
+
+    // Keys of the multiparty protocol are not covered yet.
+    let collective = NoiseBound::fresh_public_key(&par, 0, 2).unwrap();
+    assert_eq!(
+        collective.square().unwrap().relinearize(&rk),
+        Err(Error::NoiseBound(NoiseBoundError::MultipartyKeySwitching))
+    );
+    assert!(collective.add(&fresh).is_err());
+
+    // Missing keys, wrong levels and the last level.
+    assert!(fresh.rotate_columns(&ek, 1).is_err());
+    assert!(fresh.inner_sum(&ek).is_err());
+    let lower = NoiseBound::fresh_secret_key(&par, 1).unwrap();
+    assert!(lower.rotate_rows(&ek).is_err());
+    assert!(lower.square().unwrap().relinearize(&rk).is_err());
+    let last = NoiseBound::fresh_secret_key(&par, par.max_level()).unwrap();
+    assert!(last.switch_down().is_err());
+    assert_eq!(last.switch_to_level(par.max_level()), Ok(last.clone()));
+    assert!(fresh.switch_to_level(par.max_level() + 1).is_err());
+    assert!(lower.switch_to_level(0).is_err());
+    let other = Parameters::test_parameters(2, 16);
+    let other_sk = SecretKey::generate(&other, &mut rng);
+    let other_rk = RelinearizationKey::new(&other_sk, &mut rng).unwrap();
+    assert!(product.relinearize(&other_rk).is_err());
+
+    // Products need decryptable inputs.
+    let mut noisy = fresh.clone();
+    while noisy.is_decryptable().unwrap() {
+        noisy = noisy.multiply_secret_plaintext().unwrap();
+    }
+    assert!(matches!(
+        noisy.multiply(&fresh),
+        Err(Error::NoiseBound(NoiseBoundError::NotDecryptable { .. }))
+    ));
+}
+
+/// The bits of the bound along squarings with relinearization, until it is
+/// not decryptable, with the expansion factor N of the proved bounds replaced
+/// by `delta`.
+fn squaring_bounds(par: &Parameters, rk: &RelinearizationKey, delta: u64) -> Vec<u64> {
+    let mut b = NoiseBound::fresh_secret_key(par, 0).unwrap();
+    let t = from_biguint(par.plaintext_modulus()).unwrap();
+    let key = b.key_bound().unwrap();
+    let mut out = vec![];
+    while b.is_decryptable().unwrap() {
+        out.push(b.infinity_bound().bits());
+        let product =
+            super::bound::multiplication(t, UpperBound::from_u64(delta), key, b.bound, b.bound)
+                .unwrap();
+        // Key switching noise is linear in the expansion factor.
+        let mut three = b.square().unwrap();
+        three.bound = UpperBound::from_u64(0);
+        let switching = three.relinearize(rk).unwrap().infinity_bound();
+        let switching = switching * delta / par.degree() as u64 + 1u32;
+        b.bound = from_biguint(&(to_biguint(product) + switching)).unwrap();
+    }
+    out.push(b.infinity_bound().bits());
+    out
+}
+
+/// Prints, for the 128-bit profiles, the bits of the proved bound, of the
+/// measured noise and of the same bounds with expansion factor 2 sqrt(N),
+/// along repeated squarings with relinearization. Run with
+/// `cargo test --release -p fhe depth_table -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run manually"]
+fn depth_table() {
+    for plaintext_bits in [17usize, 40] {
+        for profile in Parameters::profiles_128(plaintext_bits).unwrap() {
+            let par = profile.build().unwrap();
+            if par.moduli().len() < 2 {
+                // Relinearization keys need two moduli.
+                continue;
+            }
+            let mut rng = StdRng::seed_from_u64(11);
+            let sk = SecretKey::generate(&par, &mut rng);
+            let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+            let q = par.context_at_level(0).unwrap().modulus();
+            // Decryption needs 2 t (B + 1) <= q.
+            let limit = (q / (par.plaintext_modulus() * 2u32)).bits() - 1;
+            let n = par.degree();
+            let delta = (2.0 * (n as f64).sqrt()).ceil() as u64;
+            let depth = 12;
+            let proved = squaring_bounds(&par, &rk, n as u64);
+            let estimated = squaring_bounds(&par, &rk, delta);
+            // With delta = N, the same computation is the bound of the API.
+            let mut api = NoiseBound::fresh_secret_key(&par, 0).unwrap();
+            for &bits in &proved[..proved.len() - 1] {
+                assert_eq!(api.infinity_bound().bits(), bits);
+                api = api.square().unwrap().relinearize(&rk).unwrap();
+            }
+            let mut x = encrypt_fresh(
+                &par,
+                &sk,
+                &PublicKey::from_secret_key(&sk, &mut rng),
+                false,
+                &mut rng,
+            );
+            let mut measured = vec![];
+            for _ in 0..depth {
+                let noise = exact_noise(&sk, &x.ct, &x.m).bits();
+                measured.push(noise);
+                if noise >= limit {
+                    break;
+                }
+                let t = t_of(&par);
+                let mut ct = x.ct.square().unwrap();
+                rk.relinearize(&mut ct).unwrap();
+                x = Tracked {
+                    ct,
+                    m: mul_messages(&x.m, &x.m, t),
+                    bound: x.bound.clone(),
+                };
+            }
+            let depth_of = |bits: &[u64]| {
+                bits.iter()
+                    .take_while(|&&b| b < limit)
+                    .count()
+                    .saturating_sub(1)
+            };
+            println!(
+                "N={n} log q={} t={plaintext_bits} bits: limit {limit}, proved depth {} {:?}, estimated depth {} {:?}, measured depth {} {:?}",
+                q.bits(),
+                depth_of(&proved),
+                proved,
+                depth_of(&estimated),
+                estimated,
+                depth_of(&measured),
+                measured
+            );
+        }
     }
 }

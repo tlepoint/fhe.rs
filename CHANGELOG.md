@@ -12,10 +12,11 @@ are on the [releases page](https://github.com/tlepoint/fhe.rs/releases).
   for every plaintext, ciphertext and order of operations, including inputs
   chosen by an attacker as in the attacks of Choe, Kang and Stehlé (ePrint
   2026/2546). Each bound is proved with Verus; see
-  [verification/noise-bounds.md](verification/noise-bounds.md). This release
-  covers fresh encryption, addition, subtraction, negation, and adding and
-  multiplying plaintexts. Ciphertext multiplication, key switching and modulus
-  switching come next.
+  [verification/noise-bounds.md](verification/noise-bounds.md). It covers
+  fresh encryption, addition, subtraction, negation, adding and multiplying
+  plaintexts, ciphertext multiplication and squaring, relinearization,
+  rotations, inner sums, modulus switching and multiplication plans with the
+  default scaling. Expansion, RGSW and dot products come next.
 
 ## [0.2.0] - 2026-12-27
 

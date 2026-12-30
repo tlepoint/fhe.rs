@@ -60,6 +60,28 @@ and run with the other Verus proofs (see [README.md](README.md)).
   The `+ 1` terms come from the rounding of `floor(q m / t)`.
   `library_encoding` proves that the library's encoding, `delta [m (q mod t)]_t`
   with `delta t = -1 mod q`, equals `floor(q m / t)` modulo `q`.
+* [`mul.rs`](../crates/fhe/src/bfv/noise/mul.rs) proves ciphertext
+  multiplication, [`switching.rs`](../crates/fhe/src/bfv/noise/switching.rs)
+  key switching and modulus switching, and
+  [`automorphism.rs`](../crates/fhe/src/bfv/noise/automorphism.rs) the Galois
+  automorphisms `X -> X^k` and rotations. With `S` the bound on the secret
+  key, `K = 1 + N S` and `K2 = 1 + N S + N^2 S^2`:
+
+  | Operation | Rule | Bound |
+  | --- | --- | --- |
+  | Multiply, square | `rule_mul`, `mul_bound_suffices` | `B` with `2^33 (B - 1 - K2) >= N (B1 + B2 + 2) (t K (2^32 + 1) + 3 * 2^31)` |
+  | Key switching | `rule_key_switch` | adds `R` with `P (R - 1 - N S) >= k N D Be` |
+  | Relinearize | `rule_relinearize` | `B1 + R` |
+  | Automorphism | `rule_automorphism` | `B1 + 1` |
+  | Rotate rows or columns | `rule_rotate` | `B1 + 1 + R` |
+  | Switch down by `q_l` | `rule_switch_down` | `B` with `2 q_l B >= 2 B1 + 2 (q_l - 1) + q_l K` |
+
+  Multiplication requires both inputs to be decryptable. Key switching uses
+  `k` digits of at most `D` and keys with errors of at most `Be`, modulo `P q`,
+  and divides the result by `P`. The RNS decomposition has one digit per
+  modulus `q_i`, with `D = max q_i - 1`; the bit decomposition of a single
+  modulus has `D = 2^b - 1`. `P` is 1 when the key is at the level of the
+  ciphertext. Inner sums chain rotations and additions.
 * [`bound.rs`](../crates/fhe/src/bfv/noise/bound.rs) implements the numbers
   `NoiseBound` stores, `mantissa * 2^exponent` with a 64-bit mantissa, and one
   function per rule. Each is proved never to return less than the exact bound
@@ -84,17 +106,55 @@ and run with the other Verus proofs (see [README.md](README.md)).
   and the rounding up of a large integer. These are tested with proptest.
 * That decryption rounds exactly. The library rounds with the RNS scaler,
   whose accuracy is proved in `fhe-math`.
+* For multiplication, three properties of the RNS scalers, stated as the
+  hypotheses of `rule_mul`:
+  * the basis extension returns representatives of the input parts of
+    absolute value at most `(1/2 + 2^-33) q`;
+  * the down-scaler rounds `t x / q` with an error of at most 1, from the
+    accuracy `1/2 + epsilon` of `scaling_accuracy`;
+  * the tensor product does not wrap modulo the extended modulus.
+    `NoiseBound::multiply` checks that the extended modulus is at least
+    `4 N q^2`, which suffices.
+* That `switch_down` and the division by `P` in key switching round each
+  coefficient to within `1/2` and `1` of the exact quotient.
+* That relinearization and Galois keys encrypt `g_i P f`, where `g_i` are the
+  digit weights and `f` is `s^2` or the image of `s`, with the errors of a
+  single secret key. Keys of the multiparty protocol are rejected for now.
+
+Multiplication plans with a custom scaling or extended basis are not
+covered: `NoiseBound::multiply_with_plan` rejects them.
 
 ## Coverage
 
-Supported: fresh encryption with a secret key at any level, or with a public
-key at level 0, addition, subtraction, negation, and adding, subtracting and
-multiplying plaintexts.
+Supported: fresh encryption with a secret key or a public key at any level,
+addition, subtraction, negation, adding, subtracting and multiplying
+plaintexts, ciphertext multiplication and squaring, relinearization,
+rotations of rows and columns, inner sums, modulus switching, and
+multiplication plans with the default scaling.
 
-Planned, in this order: ciphertext multiplication and squaring,
-relinearization, key switching and rotations, modulus switching and
-public-key encryption at higher levels, then expansion, RGSW products, dot
-products and the multiparty protocols.
+Planned: expansion, RGSW products, dot products, the product accumulator and
+prepared operands, and the multiparty protocols.
+
+## Depth
+
+The bounds use the infinity norm with expansion factor `N`. The table compares
+the number of squarings with relinearization that the bound allows with the
+measured noise of random encryptions, and with the same formulas using the
+expansion factor `2 sqrt(N)` that a bound in the canonical embedding would
+roughly give. It is printed by the ignored test `depth_table`.
+
+| `N` | `log q` | `log t` | Proved | `2 sqrt(N)` estimate | Measured |
+| --- | --- | --- | --- | --- | --- |
+| 4096 | 109 | 17 | 1 | 2 | 2 |
+| 8192 | 218 | 17 | 3 | 4 | 5 |
+| 16384 | 438 | 17 | 8 | 10 | 11 |
+| 4096 | 109 | 40 | 0 | 1 | 1 |
+| 8192 | 218 | 40 | 2 | 2 | 3 |
+| 16384 | 438 | 40 | 5 | 6 | 7 |
+
+At `N = 16384` with a 17-bit `t`, each squaring adds about 48 bits to the
+proved bound and about 32 bits to the measured noise of random inputs. The measured
+depth does not hold for adversarial inputs.
 
 ## Tests
 
@@ -105,7 +165,15 @@ noise grows linearly while a `sqrt` heuristic predicts much less:
 
 * repeated multiplication by `sum_j x^j`, as in Choe, Kang and Stehlé, of a
   fresh ciphertext with the largest possible error;
-* adding copies of one ciphertext.
+* adding copies of one ciphertext;
+* squaring, twice, an encryption of the largest message whose mask has every
+  coefficient close to `q / 2` and whose error is the largest possible, as an
+  adversary approaches by adding selected encryptions of zero.
+
+Other tests cover products at `N = 16` and `N = 1024`, relinearization with a
+key at the level of the ciphertext and with a special modulus, rotations and
+inner sums with RNS digits and with a bit decomposition, modulus switching,
+public-key encryption at every level and multiplication plans.
 
 It also checks that the fresh public-key bound equals
 `B (1 + 2 N B)`, the bound of Kim, Polyakov and Zucca with `delta = N`.

@@ -21,14 +21,14 @@ use std::collections::{HashMap, HashSet};
 pub struct EvaluationKey {
     par: Parameters,
 
-    ciphertext_level: usize,
+    pub(crate) ciphertext_level: usize,
     evaluation_key_level: usize,
 
     /// Map from Galois keys exponents to Galois keys
-    gk: HashMap<usize, GaloisKey>,
+    pub(crate) gk: HashMap<usize, GaloisKey>,
 
     /// Map from rotation index to Galois key exponent
-    rot_to_gk_exponent: HashMap<usize, usize>,
+    pub(crate) rot_to_gk_exponent: HashMap<usize, usize>,
 
     /// Monomials used in expansion
     monomials: Vec<Poly<NttShoup>>,
@@ -347,7 +347,7 @@ pub struct EvaluationKeyBuilder<'a> {
     row_rotation: bool,
     expansion_level: usize,
     column_rotation: HashSet<usize>,
-    rot_to_gk_exponent: HashMap<usize, usize>,
+    pub(crate) rot_to_gk_exponent: HashMap<usize, usize>,
 }
 
 impl<'a> EvaluationKeyBuilder<'a> {
