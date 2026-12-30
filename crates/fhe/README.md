@@ -60,7 +60,7 @@ Note that operations actually happen modulo the `plaintext_modulus`, here set to
 
 The basic flow uses `bfv::{Parameters, Encoding, Plaintext, Ciphertext, SecretKey,
 PublicKey}`. Evaluation keys, immutable multiplication plans, prepared operands,
-and workspaces live in `bfv::evaluation`. Compact plaintext storage lives in
+workspaces, and public noise bounds (`NoiseBound`) live in `bfv::evaluation`. Compact plaintext storage lives in
 `bfv::packing`; immutable level descriptors live in `bfv::context`.
 
 `Plaintext::encode_chunks` returns `Vec<Plaintext>`; empty input produces one
