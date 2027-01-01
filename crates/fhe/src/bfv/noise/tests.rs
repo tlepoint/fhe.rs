@@ -1,4 +1,4 @@
-use super::{NoiseBound, UpperBound, from_biguint, to_biguint};
+use super::{NoiseBound, UpperBound, check_product_count, from_biguint, to_biguint};
 use crate::Error;
 use crate::bfv::evaluation::{
     CiphertextProductAccumulator, EvaluationKey, MultiplicationPlan, MultiplicationScaling,
@@ -1056,6 +1056,18 @@ fn supported_depth_follows_the_bound() {
         let next = bound.square().and_then(|b| b.relinearize(&rk));
         assert!(next.map_or(true, |b| !b.is_decryptable().unwrap()));
     }
+}
+
+#[test]
+fn accumulator_rejects_too_many_products() {
+    let limit = BigUint::from(3u32);
+    assert!(check_product_count(3, &limit).is_ok());
+    assert!(matches!(
+        check_product_count(4, &limit),
+        Err(Error::DotProduct(
+            crate::error::DotProductError::TooManyProducts { maximum: 3 }
+        ))
+    ));
 }
 
 #[test]

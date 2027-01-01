@@ -90,6 +90,17 @@ fn to_biguint(bound: UpperBound) -> BigUint {
 
 /// Exactly 2^k, with a large mantissa so that adding a small bound to it
 /// stays tight.
+/// Rejects more products than the accumulator can hold.
+fn check_product_count(count: usize, limit: &BigUint) -> Result<()> {
+    if BigUint::from(count) > *limit {
+        return Err(DotProductError::TooManyProducts {
+            maximum: limit.to_usize().unwrap_or(usize::MAX),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(feature = "experimental-mbfv")]
 fn power_of_two(k: u32) -> UpperBound {
     let shift = k.min(63);
@@ -452,12 +463,7 @@ impl NoiseBound {
         let mp = first.par.context_level_at(first.level)?.mul_params();
         let limit = (mp.to.modulus() - 1u32)
             / (mp.from.modulus() * mp.from.modulus() * first.par.degree() * 4u32);
-        if BigUint::from(pairs.len()) > limit {
-            return Err(DotProductError::TooManyProducts {
-                maximum: limit.to_usize().unwrap_or(usize::MAX),
-            }
-            .into());
-        }
+        check_product_count(pairs.len(), &limit)?;
         let mut sum: Option<UpperBound> = None;
         for (lhs, rhs) in pairs {
             first.check_compatible(lhs)?;

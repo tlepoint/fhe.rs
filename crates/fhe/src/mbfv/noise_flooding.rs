@@ -48,7 +48,7 @@ pub struct NoiseFlooding {
     num_parties: usize,
     ciphertext: NoiseBound,
     /// Each coefficient is uniform in `[-2^log_bound, 2^log_bound)`.
-    log_bound: usize,
+    log_bound: u32,
     output: NoiseBound,
 }
 
@@ -93,26 +93,20 @@ impl NoiseFlooding {
             .bits()
             .saturating_add(statistical_security as u64);
         // Reject before computing 2^log_bound, which could be arbitrarily large.
-        if log_bound >= modulus_bits {
-            return Err(MultipartyError::FloodingNoiseTooLarge {
+        let log_bound = u32::try_from(log_bound)
+            .ok()
+            .filter(|&bits| u64::from(bits) < modulus_bits)
+            .ok_or(MultipartyError::FloodingNoiseTooLarge {
                 noise_bits: log_bound,
                 maximum_bits: max_noise(par, level)?.bits(),
-            }
-            .into());
-        }
-        let log_bound = u32::try_from(log_bound).map_err(|_| {
-            Error::from(MultipartyError::FloodingNoiseTooLarge {
-                noise_bits: log_bound,
-                maximum_bits: modulus_bits,
-            })
-        })?;
+            })?;
         let output = ciphertext_noise.secret_key_switched(num_parties, log_bound)?;
         let flooding = Self {
             par: par.clone(),
             level,
             num_parties,
             ciphertext: ciphertext_noise.clone(),
-            log_bound: log_bound as usize,
+            log_bound,
             output,
         };
         flooding.check_correctness(&flooding.output)?;
@@ -150,15 +144,11 @@ impl NoiseFlooding {
         &self,
         output_key_parties: usize,
     ) -> Result<NoiseBound> {
-        let log_bound = u32::try_from(self.log_bound).map_err(|_| {
-            Error::from(MultipartyError::FloodingNoiseTooLarge {
-                noise_bits: self.log_bound as u64,
-                maximum_bits: self.log_bound as u64,
-            })
-        })?;
-        let bound =
-            self.ciphertext
-                .public_key_switched(self.num_parties, log_bound, output_key_parties)?;
+        let bound = self.ciphertext.public_key_switched(
+            self.num_parties,
+            self.log_bound,
+            output_key_parties,
+        )?;
         self.check_correctness(&bound)?;
         Ok(bound)
     }
@@ -318,7 +308,7 @@ mod tests {
         let mut rng = rng();
         let par = Parameters::test_parameters(3, 256);
         // Exercise sampling on both sides of the 64-bit limb boundaries.
-        for log_bound in [48usize, 62, 63, 64, 65, 126, 127, 128] {
+        for log_bound in [48u32, 62, 63, 64, 65, 126, 127, 128] {
             let mut flooding =
                 NoiseFlooding::new(&nb(&par, 0, &BigUint::from(1u32)), 1, SECURITY).unwrap();
             flooding.log_bound = log_bound;
