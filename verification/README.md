@@ -106,7 +106,7 @@ on a model of BFV over the integers, and the arithmetic of `NoiseBound`. See
 
 ## Run the proof
 
-Use the pinned [Verus 0.2026.12.20.7c69201 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.20.7c69201)
+Use the pinned [Verus 0.2026.12.27.fb52791 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.27.fb52791)
 and its required Rust toolchain:
 
 ```sh
@@ -114,7 +114,7 @@ rustup toolchain install 1.100.1 --profile minimal
 ```
 
 Download and unpack the release archive for your platform, following the
-[Verus installation instructions](https://github.com/verus-lang/verus/blob/7c69201dc9760da87be2306d74fc2f281a4fbf50/INSTALL.md).
+[Verus installation instructions](https://github.com/verus-lang/verus/blob/fb5279106582f89d3b3124a4650f55c31780443c/INSTALL.md).
 Add its directory to `PATH` so both `verus` and `cargo-verus` are available.
 From the repository root:
 
@@ -171,7 +171,7 @@ carry `#[verus::trusted]`, as do the two local types themselves, because
 only: they assume no contract, and every function in the verified code remains
 untrusted.
 
-The current Cargo pin is `vstd = 0.0.0-2026-12-20-0236`, from the same commit
+The current Cargo pin is `vstd = 0.0.0-2026-12-27-0304`, from the same commit
 as the verifier release. Update both together.
 Rerun verification and Cargo checks when changing either pin. The verifier's
 compiler is separate from the library's Rust 1.91.1 MSRV.
