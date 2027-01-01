@@ -12,6 +12,7 @@ mod util;
 use std::{env, error::Error, process::exit, sync::Arc};
 
 use console::style;
+use fhe::bfv::evaluation::NoiseBound;
 use fhe::{
     bfv::{self, Ciphertext, Encoding, Plaintext, PublicKey, SecretKey},
     mbfv::{AggregateIter, CommonRandomPoly, DecryptionShare, NoiseFlooding, PublicKeyShare},
@@ -156,12 +157,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     // is at most the sum of the noise of each vote and of one rounding error per
     // addition. This fails if there are too many voters or parties for the
     // parameters.
-    let vote_noise = NoiseFlooding::fresh_ciphertext_noise_bound(&params, 0, num_parties)?;
+    let vote_noise = NoiseBound::fresh_public_key(&params, 0, num_parties)?;
+    let mut tally_noise = vote_noise.clone();
+    for _ in 1..num_voters {
+        tally_noise = tally_noise.add(&vote_noise)?;
+    }
     let flooding = NoiseFlooding::new(
-        &params,
-        0,
+        &tally_noise,
         num_parties,
-        &((vote_noise + 1u32) * num_voters),
         NoiseFlooding::MIN_STATISTICAL_SECURITY,
     )?;
     let mut decryption_shares = Vec::with_capacity(num_parties);

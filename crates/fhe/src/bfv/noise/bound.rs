@@ -491,4 +491,62 @@ pub(crate) fn switch_down(b: UpperBound, ql: u64, n: UpperBound, sb: UpperBound)
     }
     res
 }
+
+/// The rounding noise of the product accumulator after k products:
+/// (k + 1) K2, with K2 = 1 + n S + n^2 S^2.
+pub(crate) fn accumulation_rounding(k: UpperBound, n: UpperBound, sb: UpperBound) -> (res: Option<UpperBound>)
+    ensures res matches Some(r) ==>
+        r.value() >= (k.value() + 1) * (1 + n.value() * sb.value() + n.value() * (n.value() * sb.value() * sb.value())),
+{
+    let one = UpperBound::from_u64(1);
+    let ns = try_some!(n.mul(sb));
+    let nss = try_some!(ns.mul(sb));
+    let nnss = try_some!(n.mul(nss));
+    let k2 = try_some!(one.add(ns));
+    let k2 = try_some!(k2.add(nnss));
+    let k1 = try_some!(k.add(one));
+    let res = k1.mul(k2);
+    proof {
+        value_nonneg(n); value_nonneg(sb); value_nonneg(k); value_nonneg(ns); value_nonneg(nss);
+        let (nv, sv) = (n.value(), sb.value());
+        assert(nss.value() >= nv * sv * sv) by (nonlinear_arith)
+            requires nss.value() >= ns.value() * sv, ns.value() >= nv * sv, sv >= 0;
+        assert(nnss.value() >= nv * (nv * sv * sv)) by (nonlinear_arith)
+            requires nnss.value() >= nv * nss.value(), nss.value() >= nv * sv * sv, nv >= 0;
+        let k2v = 1 + nv * sv + nv * (nv * sv * sv);
+        assert(k2.value() >= k2v);
+        assert(nv * sv >= 0) by (nonlinear_arith) requires nv >= 0, sv >= 0;
+        assert(nv * (nv * sv * sv) >= 0) by (nonlinear_arith) requires nv >= 0, sv >= 0;
+        if let Some(r) = res {
+            assert(r.value() >= (k.value() + 1) * k2v) by (nonlinear_arith)
+                requires r.value() >= k1.value() * k2.value(), k1.value() >= k.value() + 1,
+                    k2.value() >= k2v, k2v >= 1, k.value() >= 0;
+        }
+    }
+    res
+}
+
+/// The error of a collective relinearization key:
+/// n sb eb + n ub eb + eb + eb.
+pub(crate) fn collective_key_error(n: UpperBound, sb: UpperBound, ub: UpperBound, eb: UpperBound) -> (res: Option<UpperBound>)
+    ensures res matches Some(r) ==>
+        r.value() >= n.value() * sb.value() * eb.value() + n.value() * ub.value() * eb.value() + eb.value() + eb.value(),
+{
+    let ns = try_some!(n.mul(sb));
+    let x = try_some!(ns.mul(eb));
+    let nu = try_some!(n.mul(ub));
+    let y = try_some!(nu.mul(eb));
+    let z = try_some!(x.add(y));
+    let z = try_some!(z.add(eb));
+    let res = z.add(eb);
+    proof {
+        value_nonneg(n); value_nonneg(sb); value_nonneg(ub); value_nonneg(eb);
+        value_nonneg(ns); value_nonneg(nu);
+        assert(x.value() >= n.value() * sb.value() * eb.value()) by (nonlinear_arith)
+            requires x.value() >= ns.value() * eb.value(), ns.value() >= n.value() * sb.value(), eb.value() >= 0;
+        assert(y.value() >= n.value() * ub.value() * eb.value()) by (nonlinear_arith)
+            requires y.value() >= nu.value() * eb.value(), nu.value() >= n.value() * ub.value(), eb.value() >= 0;
+    }
+    res
+}
 } // verus!
