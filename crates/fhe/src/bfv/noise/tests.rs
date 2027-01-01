@@ -908,3 +908,151 @@ fn depth_table() {
         }
     }
 }
+
+/// The messages of `EvaluationKey::expand`, computed like the expansion.
+fn expand_messages(m: &[u64], size: usize, t: u64) -> Vec<Vec<u64>> {
+    let n = m.len();
+    let mut out = vec![m.to_vec()];
+    let levels = size.next_power_of_two().ilog2() as usize;
+    for l in 0..levels {
+        let k = (n >> l) + 1;
+        let mut monomial = vec![0u64; n];
+        monomial[n - (1 << l)] = t - 1;
+        let step = out.len();
+        for i in 0..step {
+            let sub = substitute_message(&out[i], k, t);
+            if step + i < size {
+                let diff: Vec<u64> = out[i]
+                    .iter()
+                    .zip(&sub)
+                    .map(|(x, y)| (x + t - y) % t)
+                    .collect();
+                out.push(mul_messages(&monomial, &diff, t));
+            }
+            out[i] = add_messages(&out[i], &sub, t);
+        }
+    }
+    out.truncate(size);
+    out
+}
+
+#[test]
+fn expansion_stays_below_the_bound() {
+    for (moduli, ciphertext_level, key_level) in [(3usize, 0usize, 0usize), (3, 1, 0)] {
+        let mut rng = StdRng::seed_from_u64(12);
+        let par = Parameters::test_parameters(moduli, 16);
+        let sk = SecretKey::generate(&par, &mut rng);
+        let pk = PublicKey::from_secret_key(&sk, &mut rng);
+        let ek = EvaluationKey::builder(&sk)
+            .ciphertext_level(ciphertext_level)
+            .key_level(key_level)
+            .enable_expansion(4)
+            .build(&mut rng)
+            .unwrap();
+        let a = encrypt_at_level(&par, &sk, &pk, ciphertext_level, true, &mut rng);
+        for size in [1usize, 3, 16] {
+            let bound = a.bound.expand(&ek, size).unwrap();
+            let cts = ek.expand(&a.ct, size).unwrap();
+            let messages = expand_messages(&a.m, size, t_of(&par));
+            for (ct, m) in cts.into_iter().zip(messages) {
+                Tracked {
+                    ct,
+                    m,
+                    bound: bound.clone(),
+                }
+                .check(&sk);
+            }
+        }
+        assert!(a.bound.expand(&ek, 0).is_err());
+        assert!(a.bound.expand(&ek, 17).is_err());
+        assert_eq!(a.bound.expand(&ek, 1), Ok(a.bound.clone()));
+    }
+}
+
+#[test]
+fn rgsw_products_stay_below_the_bound() {
+    for level in [0usize, 1] {
+        let mut rng = StdRng::seed_from_u64(13);
+        let par = Parameters::test_parameters(3, 16);
+        let t = t_of(&par);
+        let sk = SecretKey::generate(&par, &mut rng);
+        let pk = PublicKey::from_secret_key(&sk, &mut rng);
+        let a = encrypt_at_level(&par, &sk, &pk, level, true, &mut rng);
+        // The largest plaintext, and a random one.
+        for p in [vec![t - 1; par.degree()], random_message(&par, &mut rng)] {
+            let pt = Plaintext::encode_at_level(&par, &p, Encoding::Polynomial, level).unwrap();
+            let rgsw = sk.encrypt_rgsw(&pt, &mut rng).unwrap();
+            let product = Tracked {
+                ct: a.ct.multiply_rgsw(&rgsw).unwrap(),
+                m: mul_messages(&p, &a.m, t),
+                bound: a.bound.multiply_rgsw(&rgsw).unwrap(),
+            };
+            product.check(&sk);
+        }
+        let pt = Plaintext::zero(&par, 0).unwrap();
+        let rgsw = sk.encrypt_rgsw(&pt, &mut rng).unwrap();
+        if level != 0 {
+            assert!(a.bound.multiply_rgsw(&rgsw).is_err());
+        }
+        assert!(a.bound.square().unwrap().multiply_rgsw(&rgsw).is_err());
+    }
+}
+
+#[test]
+fn dot_products_stay_below_the_bound() {
+    let mut rng = StdRng::seed_from_u64(14);
+    let par = Parameters::test_parameters(3, 16);
+    let t = t_of(&par);
+    let sk = SecretKey::generate(&par, &mut rng);
+    let pk = PublicKey::from_secret_key(&sk, &mut rng);
+    let inputs: Vec<Tracked> = (0..5)
+        .map(|i| encrypt_at_level(&par, &sk, &pk, 0, i % 2 == 0, &mut rng))
+        .collect();
+    let messages: Vec<Vec<u64>> = (0..5).map(|_| random_message(&par, &mut rng)).collect();
+    let pts: Vec<Plaintext> = messages
+        .iter()
+        .map(|p| Plaintext::encode(&par, p, Encoding::Polynomial).unwrap())
+        .collect();
+    let cts: Vec<Ciphertext> = inputs.iter().map(|x| x.ct.clone()).collect();
+    let bounds: Vec<NoiseBound> = inputs.iter().map(|x| x.bound.clone()).collect();
+    let mut m = vec![0u64; par.degree()];
+    for (x, p) in inputs.iter().zip(&messages) {
+        m = add_messages(&m, &mul_messages(p, &x.m, t), t);
+    }
+    Tracked {
+        ct: crate::bfv::evaluation::dot_product_scalar(&cts, &pts).unwrap(),
+        m,
+        bound: NoiseBound::dot_product_scalar(&bounds, &pts).unwrap(),
+    }
+    .check(&sk);
+    assert!(matches!(
+        NoiseBound::dot_product_scalar(&[], &[]),
+        Err(Error::DotProduct(_))
+    ));
+    assert!(matches!(
+        NoiseBound::dot_product_scalar(&bounds, &pts[..2]),
+        Err(Error::DotProduct(_))
+    ));
+}
+
+#[test]
+fn supported_depth_follows_the_bound() {
+    let mut rng = StdRng::seed_from_u64(15);
+    for (moduli, degree) in [(1usize, 16usize), (2, 16), (4, 1024), (6, 1024)] {
+        let par = Parameters::test_parameters(moduli, degree);
+        let depth = par.supported_depth().unwrap();
+        if moduli == 1 {
+            assert_eq!(depth, 0);
+            continue;
+        }
+        let sk = SecretKey::generate(&par, &mut rng);
+        let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+        let mut bound = NoiseBound::fresh_public_key(&par, 0, 1).unwrap();
+        for _ in 0..depth {
+            bound = bound.square().unwrap().relinearize(&rk).unwrap();
+            assert!(bound.is_decryptable().unwrap());
+        }
+        let next = bound.square().and_then(|b| b.relinearize(&rk));
+        assert!(next.map_or(true, |b| !b.is_decryptable().unwrap()));
+    }
+}

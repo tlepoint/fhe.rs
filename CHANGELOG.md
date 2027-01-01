@@ -15,8 +15,12 @@ are on the [releases page](https://github.com/tlepoint/fhe.rs/releases).
   [verification/noise-bounds.md](verification/noise-bounds.md). It covers
   fresh encryption, addition, subtraction, negation, adding and multiplying
   plaintexts, ciphertext multiplication and squaring, relinearization,
-  rotations, inner sums, modulus switching and multiplication plans with the
-  default scaling. Expansion, RGSW and dot products come next.
+  rotations, inner sums, oblivious expansion, RGSW external products, dot
+  products with plaintexts, modulus switching and multiplication plans with
+  the default scaling. The product accumulator and the multiparty protocols
+  come next.
+- `Parameters::supported_depth`: the number of squarings with
+  relinearization that `NoiseBound` guarantees to decrypt.
 
 ## [0.2.0] - 2026-12-27
 
