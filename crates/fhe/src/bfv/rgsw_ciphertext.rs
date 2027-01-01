@@ -128,6 +128,14 @@ impl SecretKey {
     }
 }
 
+impl RgswCiphertext {
+    /// The key switching keys for the plaintext and for the plaintext times
+    /// the secret key.
+    pub(crate) fn key_switching_keys(&self) -> (&KeySwitchingKey, &KeySwitchingKey) {
+        (&self.ksk0, &self.ksk1)
+    }
+}
+
 impl Ciphertext {
     /// Replace this ciphertext with its RGSW external product only on success.
     pub fn multiply_rgsw_assign(&mut self, rhs: &RgswCiphertext) -> Result<()> {

@@ -9,13 +9,14 @@
 //! behaving like a random variable.
 //!
 //! Each bound is proved with [Verus](https://github.com/verus-lang/verus) in
-//! the submodules: `rules`, `mul`, `switching` and `automorphism` prove the
-//! bound of each operation on a model of BFV over the integers, and `bound`
-//! proves that the arithmetic below never underestimates it. See
+//! the submodules: `rules`, `mul`, `switching`, `automorphism` and `external`
+//! prove the bound of each operation on a model of BFV over the integers, and
+//! `bound` proves that the arithmetic below never underestimates it. See
 //! `verification/noise-bounds.md` for what is proved and what is assumed.
 
 mod automorphism;
 mod bound;
+mod external;
 mod mul;
 mod ring;
 mod rules;
@@ -26,11 +27,15 @@ use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 
 use super::keys::{GaloisKey, KeySwitchingKey};
+use crate::bfv::evaluation::RgswCiphertext;
 use crate::bfv::evaluation::{EvaluationKey, MultiplicationPlan, RelinearizationKey};
 use crate::bfv::{Parameters, Plaintext};
-use crate::error::{EvaluationKeyComponent, EvaluationKeyError, EvaluationOperation};
+use crate::error::{
+    DotProductError, EvaluationKeyComponent, EvaluationKeyError, EvaluationOperation,
+};
 use crate::error::{NoiseBoundError, ParameterSource};
 use crate::{Error, Result};
+use fhe_math::rq::Context;
 
 /// A public upper bound on the infinity norm of the noise of a ciphertext.
 ///
@@ -354,24 +359,31 @@ impl NoiseBound {
         if self.key_parties != 1 {
             return Err(NoiseBoundError::MultipartyKeySwitching.into());
         }
-        let moduli = ksk.ctx_ciphertext.moduli();
-        let (digits, digit_bound, special_bits) = if ksk.log_base != 0 {
+        self.switching_noise(&ksk.ctx_ciphertext, &ksk.ctx_ksk, ksk.log_base)
+    }
+
+    /// The noise added by key switching from `ciphertext` with a key modulo
+    /// `key`, with RNS digits or, for a nonzero `log_base`, a bit
+    /// decomposition.
+    fn switching_noise(
+        &self,
+        ciphertext: &Context,
+        key: &Context,
+        log_base: usize,
+    ) -> Result<UpperBound> {
+        let moduli = ciphertext.moduli();
+        // The key modulus is P q, and the result is divided by P.
+        let special = key.modulus() / ciphertext.modulus();
+        let (digits, digit_bound) = if log_base != 0 {
             // Bit decomposition of a single modulus, with digits in [0, 2^b).
             let log_modulus = moduli[0].next_power_of_two().ilog2() as usize;
-            let special = ksk.ctx_ksk.modulus() / ksk.ctx_ciphertext.modulus();
-            (
-                log_modulus.div_ceil(ksk.log_base),
-                (1u64 << ksk.log_base) - 1,
-                special.bits() - 1,
-            )
+            (log_modulus.div_ceil(log_base), (1u64 << log_base) - 1)
         } else {
-            // RNS digits: residues in [0, q_i), and a special modulus P with the
-            // key modulus P q.
-            let special = ksk.ctx_ksk.modulus() / ksk.ctx_ciphertext.modulus();
+            // RNS digits: residues in [0, q_i).
             let largest = moduli.iter().copied().max().unwrap_or(1);
-            (moduli.len(), largest - 1, special.bits() - 1)
+            (moduli.len(), largest - 1)
         };
-        let special_bits = u32::try_from(special_bits).map_err(|_| overflow())?;
+        let special_bits = u32::try_from(special.bits() - 1).map_err(|_| overflow())?;
         checked(bound::key_switching(
             UpperBound::from_u64(digits as u64),
             self.degree(),
@@ -443,6 +455,76 @@ impl NoiseBound {
         }
         let rotated = out.rotate_rows(ek)?;
         out.add(&rotated)
+    }
+
+    /// Bound for every output of [`EvaluationKey::expand`]. Each level of the
+    /// expansion adds and subtracts a rotation and multiplies by the monomial
+    /// `-X^(N - 2^l)`, of l1 norm 1 (proved by `rule_rotate`, `rule_add`,
+    /// `rule_sub`, `rule_mul_plaintext` and `l1_monomial`).
+    pub fn expand(&self, ek: &EvaluationKey, size: usize) -> Result<Self> {
+        self.check_parts(2)?;
+        if size == 0 || size > self.par.degree() {
+            return Err(EvaluationKeyError::InvalidExpansionSize {
+                size,
+                degree: self.par.degree(),
+            }
+            .into());
+        }
+        let levels = size.next_power_of_two().ilog2() as usize;
+        let mut out = self.clone();
+        for l in 0..levels {
+            let gk = self.galois_key(ek, (self.par.degree() >> l) + 1)?;
+            let rotated = out.apply_galois_key(gk)?;
+            // The difference, multiplied by the monomial, bounds the sum too.
+            let difference = out.subtract(&rotated)?;
+            out = difference.with_bound(bound::times_plus_one(
+                UpperBound::from_u64(1),
+                difference.bound,
+            ))?;
+        }
+        Ok(out)
+    }
+
+    /// Bound after the external product with `rgsw`, whatever the plaintext it
+    /// encrypts: the l1 norm of the plaintext is at most `N (t - 1)`, and each
+    /// part is key switched once (proved by `rule_external_product` and
+    /// `message_l1`).
+    pub fn multiply_rgsw(&self, rgsw: &RgswCiphertext) -> Result<Self> {
+        self.check_parts(2)?;
+        let (ksk0, ksk1) = rgsw.key_switching_keys();
+        let r0 = self.key_switching_noise(ksk0)?;
+        let r1 = self.key_switching_noise(ksk1)?;
+        let t = self.par.plaintext_modulus();
+        let l1 = from_biguint(&(BigUint::from(self.par.degree()) * (t - 1u32)))?;
+        let product = checked(bound::times_plus_one(l1, self.bound))?;
+        let bound = checked(product.add(r0))?.add(r1);
+        self.with_bound(bound)
+    }
+
+    /// Bound after
+    /// [`dot_product_scalar`](crate::bfv::evaluation::dot_product_scalar)
+    /// of ciphertexts with these bounds and the public plaintexts `pts`: the
+    /// sum of the products by each plaintext (proved by `rule_mul_plaintext`
+    /// and `rule_add`).
+    ///
+    /// Like [`NoiseBound::multiply_plaintext`], this depends on the plaintexts
+    /// and runs in variable time.
+    pub fn dot_product_scalar(bounds: &[Self], pts: &[Plaintext]) -> Result<Self> {
+        if bounds.is_empty() {
+            return Err(DotProductError::EmptyInput.into());
+        }
+        if bounds.len() != pts.len() {
+            return Err(DotProductError::OperandCountMismatch {
+                ciphertexts: bounds.len(),
+                plaintexts: pts.len(),
+            }
+            .into());
+        }
+        let mut out = bounds[0].multiply_plaintext(&pts[0])?;
+        for (b, pt) in bounds[1..].iter().zip(&pts[1..]) {
+            out = out.add(&b.multiply_plaintext(pt)?)?;
+        }
+        Ok(out)
     }
 
     /// Bound after switching the ciphertext down one level (proved by
@@ -543,6 +625,42 @@ impl NoiseBound {
         let needed = self.par.plaintext_modulus() * 2u32 * (self.infinity_bound() + 1u32);
         let ratio = q / needed;
         Ok(ratio.bits().saturating_sub(1))
+    }
+}
+
+impl Parameters {
+    /// The number of consecutive squarings, each followed by relinearization
+    /// with a key at level 0, after which a fresh public-key encryption at
+    /// level 0 is still guaranteed to decrypt, according to [`NoiseBound`].
+    ///
+    /// The bound is worst case, so this is usually smaller than the depth
+    /// observed on random inputs. It is 0 when the ciphertext modulus has a
+    /// single modulus, which relinearization keys do not support.
+    pub fn supported_depth(&self) -> Result<usize> {
+        let ctx = self.context_at_level(0)?;
+        let mut bound = NoiseBound::fresh_public_key(self, 0, 1)?;
+        if ctx.moduli().len() < 2 {
+            return Ok(0);
+        }
+        let switching = bound.switching_noise(ctx, ctx, 0)?;
+        let mut depth = 0;
+        loop {
+            let Ok(product) = bound.square() else {
+                return Ok(depth);
+            };
+            let Some(next) = product.bound.add(switching) else {
+                return Ok(depth);
+            };
+            bound = NoiseBound {
+                bound: next,
+                parts: 2,
+                ..product
+            };
+            if !bound.is_decryptable()? {
+                return Ok(depth);
+            }
+            depth += 1;
+        }
     }
 }
 

@@ -82,6 +82,20 @@ and run with the other Verus proofs (see [README.md](README.md)).
   modulus `q_i`, with `D = max q_i - 1`; the bit decomposition of a single
   modulus has `D = 2^b - 1`. `P` is 1 when the key is at the level of the
   ciphertext. Inner sums chain rotations and additions.
+* [`external.rs`](../crates/fhe/src/bfv/noise/external.rs) proves the RGSW
+  external product and the l1 norm of a monomial:
+
+  | Operation | Rule | Bound |
+  | --- | --- | --- |
+  | External product with an RGSW encryption of `p` | `rule_external_product` | `|p|_1 (B1 + 1) + R0 + R1` |
+  | Multiply by `X^k` or `-X^k` | `l1_monomial`, `rule_mul_plaintext` | `B1 + 1` |
+
+  `R0` and `R1` are the noise of key switching the two parts with the keys
+  for `p` and `p s`. `NoiseBound::multiply_rgsw` uses `|p|_1 <= N (t - 1)`,
+  whatever the plaintext. Each level of the oblivious expansion adds and
+  subtracts a rotation and multiplies the difference by `-X^(N - 2^l)`, so
+  every output is bounded by `2 B + R + 3` after a level. Dot products with
+  plaintexts chain `rule_mul_plaintext` and `rule_add`.
 * [`bound.rs`](../crates/fhe/src/bfv/noise/bound.rs) implements the numbers
   `NoiseBound` stores, `mantissa * 2^exponent` with a 64-bit mantissa, and one
   function per rule. Each is proved never to return less than the exact bound
@@ -129,11 +143,14 @@ covered: `NoiseBound::multiply_with_plan` rejects them.
 Supported: fresh encryption with a secret key or a public key at any level,
 addition, subtraction, negation, adding, subtracting and multiplying
 plaintexts, ciphertext multiplication and squaring, relinearization,
-rotations of rows and columns, inner sums, modulus switching, and
-multiplication plans with the default scaling.
+rotations of rows and columns, inner sums, oblivious expansion, RGSW external
+products, dot products with plaintexts, modulus switching, and multiplication
+plans with the default scaling, including their prepared operands, which
+compute the same product. `Parameters::supported_depth` counts the squarings
+with relinearization that the bound allows.
 
-Planned: expansion, RGSW products, dot products, the product accumulator and
-prepared operands, and the multiparty protocols.
+Planned: the product accumulator, which rounds a sum of products once, and
+the multiparty protocols.
 
 ## Depth
 
@@ -173,7 +190,9 @@ noise grows linearly while a `sqrt` heuristic predicts much less:
 Other tests cover products at `N = 16` and `N = 1024`, relinearization with a
 key at the level of the ciphertext and with a special modulus, rotations and
 inner sums with RNS digits and with a bit decomposition, modulus switching,
-public-key encryption at every level and multiplication plans.
+public-key encryption at every level, multiplication plans, expansion,
+RGSW products with the largest and a random plaintext, dot products and
+`supported_depth`.
 
 It also checks that the fresh public-key bound equals
 `B (1 + 2 N B)`, the bound of Kim, Polyakov and Zucca with `delta = N`.
