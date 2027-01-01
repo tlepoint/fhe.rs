@@ -17,10 +17,20 @@ are on the [releases page](https://github.com/tlepoint/fhe.rs/releases).
   plaintexts, ciphertext multiplication and squaring, relinearization,
   rotations, inner sums, oblivious expansion, RGSW external products, dot
   products with plaintexts, modulus switching and multiplication plans with
-  the default scaling. The product accumulator and the multiparty protocols
-  come next.
+  the default scaling, the product accumulator, collective relinearization
+  keys, and the aggregation of multiparty shares.
 - `Parameters::supported_depth`: the number of squarings with
   relinearization that `NoiseBound` guarantees to decrypt.
+
+### Changed
+
+- `mbfv::NoiseFlooding::new` takes the `NoiseBound` of the ciphertext instead
+  of its parameters, level and a `BigUint` bound, and `output_noise_bound`
+  and `public_key_switch_output_noise_bound` return a `NoiseBound`, so that
+  the bound of a later protocol follows from the earlier one. Replace
+  `NoiseFlooding::fresh_ciphertext_noise_bound(par, level, parties)` with
+  `NoiseBound::fresh_public_key(par, level, parties)`, and track the
+  operations of the circuit with the methods of `NoiseBound`.
 
 ## [0.2.0] - 2026-12-27
 

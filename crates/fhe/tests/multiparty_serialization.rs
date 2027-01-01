@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use fhe::bfv::evaluation::NoiseBound;
 use fhe::bfv::{
     Ciphertext, Encoding, Parameters, Plaintext, PublicKey, SecretKey,
     evaluation::RelinearizationKey,
@@ -63,14 +64,9 @@ impl Setup {
     fn encrypt(&mut self, level: usize) -> Result<(Arc<Ciphertext>, NoiseFlooding)> {
         let pt = Plaintext::encode_at_level(&self.par, &VALUES, Encoding::Simd, level)?;
         let ct = self.pk.encrypt(&pt, &mut self.rng)?;
-        let bound = NoiseFlooding::fresh_ciphertext_noise_bound(&self.par, level, NUM_PARTIES)?;
-        let flooding = NoiseFlooding::new(
-            &self.par,
-            level,
-            NUM_PARTIES,
-            &bound,
-            NoiseFlooding::MIN_STATISTICAL_SECURITY,
-        )?;
+        let bound = NoiseBound::fresh_public_key(&self.par, level, NUM_PARTIES)?;
+        let flooding =
+            NoiseFlooding::new(&bound, NUM_PARTIES, NoiseFlooding::MIN_STATISTICAL_SECURITY)?;
         Ok((Arc::new(ct), flooding))
     }
 }
@@ -146,11 +142,10 @@ fn decryption_and_key_switching() -> Result<()> {
             })
             .aggregate()?;
         let switched = Arc::new(switched);
+        // The switched ciphertext carries the flooding noise of the switch.
         let flooding = NoiseFlooding::new(
-            &s.par,
-            level,
+            flooding.output_noise_bound(),
             NUM_PARTIES,
-            &NoiseFlooding::fresh_ciphertext_noise_bound(&s.par, level, NUM_PARTIES)?,
             NoiseFlooding::MIN_STATISTICAL_SECURITY,
         )?;
         let pt: Plaintext = s
@@ -221,14 +216,10 @@ fn relinearization_key_generation() -> Result<()> {
     let mut product = ct.multiply(&ct)?;
     rlk.relinearize(&mut product)?;
     let product = Arc::new(product);
-    // Far above the noise of one multiplication, far below the 186-bit modulus.
-    let flooding = NoiseFlooding::new(
-        &s.par,
-        0,
-        NUM_PARTIES,
-        &(num_bigint::BigUint::from(1u32) << 100),
-        NoiseFlooding::MIN_STATISTICAL_SECURITY,
-    )?;
+    let fresh = NoiseBound::fresh_public_key(&s.par, 0, NUM_PARTIES)?;
+    let bound = fresh.square()?.relinearize(&rlk)?;
+    let flooding =
+        NoiseFlooding::new(&bound, NUM_PARTIES, NoiseFlooding::MIN_STATISTICAL_SECURITY)?;
     let pt: Plaintext = s
         .sks
         .iter()

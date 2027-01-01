@@ -132,6 +132,7 @@ impl Aggregate<PublicKeySwitchShare> for Ciphertext {
 
 #[cfg(test)]
 mod tests {
+    use crate::bfv::evaluation::NoiseBound;
     use std::sync::Arc;
 
     use rand::rng;
@@ -193,11 +194,8 @@ mod tests {
                     // Key switch ct1 to a new keypair
                     let sk_out = SecretKey::generate(&par, &mut rng);
                     let pk_out = PublicKey::from_secret_key(&sk_out, &mut rng);
-                    let bound =
-                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
-                            .unwrap();
-                    let flooding =
-                        NoiseFlooding::new(&par, level, NUM_PARTIES, &bound, SECURITY).unwrap();
+                    let bound = NoiseBound::fresh_public_key(&par, level, NUM_PARTIES).unwrap();
+                    let flooding = NoiseFlooding::new(&bound, NUM_PARTIES, SECURITY).unwrap();
                     let ct2 = parties
                         .iter()
                         .map(|p| {
@@ -227,8 +225,8 @@ mod tests {
         let pk = PublicKey::from_secret_key(&sk, &mut rng);
         let pt = Plaintext::encode(&params, &[3u64], Encoding::Polynomial).unwrap();
         let ct: crate::bfv::Ciphertext = sk.encrypt(&pt, &mut rng).unwrap();
-        let bound = NoiseFlooding::fresh_ciphertext_noise_bound(&params, 0, 1).unwrap();
-        let flooding = NoiseFlooding::new(&params, 0, 1, &bound, SECURITY).unwrap();
+        let bound = NoiseBound::fresh_secret_key(&params, 0).unwrap();
+        let flooding = NoiseFlooding::new(&bound, 1, SECURITY).unwrap();
         assert!(PublicKeySwitchShare::new(&sk, &pk, &ct, &flooding, &mut rng).is_ok());
         assert!(matches!(
             PublicKeySwitchShare::new(&sk, &pk, &(ct.multiply(&ct).unwrap()), &flooding, &mut rng),

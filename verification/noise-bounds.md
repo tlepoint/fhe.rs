@@ -96,6 +96,28 @@ and run with the other Verus proofs (see [README.md](README.md)).
   subtracts a rotation and multiplies the difference by `-X^(N - 2^l)`, so
   every output is bounded by `2 B + R + 3` after a level. Dot products with
   plaintexts chain `rule_mul_plaintext` and `rule_add`.
+* [`accum.rs`](../crates/fhe/src/bfv/noise/accum.rs) proves the product
+  accumulator, which rounds a sum of `k` tensor products once. Rounding each
+  product separately gives the multiplication bounds `M_i`, and rounding the
+  sum once instead moves each part by at most `k + 1`:
+
+  | Operation | Rule | Bound |
+  | --- | --- | --- |
+  | Sum of `k` products | `rule_mul`, `rule_add_phases`, `approx_rounds_add`, `rule_accumulate` | `sum M_i + (k - 1) + (k + 1) K2` |
+* [`multiparty.rs`](../crates/fhe/src/bfv/noise/multiparty.rs) proves the
+  aggregation of the multiparty shares and the collective relinearization
+  key. With `P` parties, flooding noise of at most `F` per party, and `S`,
+  `E` the sums of the parties' key and error bounds:
+
+  | Operation | Rule | Bound |
+  | --- | --- | --- |
+  | Secret key switching, decryption | `rule_secret_key_switch`, `poly_sum_bound` | `B1 + P F` |
+  | Public key switching | `rule_public_key_switch`, `rule_encrypt_public_key` | `B1 + N (P Be) Bp + P F + N (P Be) S'` |
+  | Collective relinearization key | `rule_collective_key`, `collective_key_error` | key errors of at most `2 N S E + 2 E` |
+
+  `Bp` and `S'` are the noise and the secret bound of the output public key.
+  The collective key encrypts `g_i S^2` with that error, so relinearization
+  follows `rule_key_switch` with `Be = 2 N S E + 2 E`.
 * [`bound.rs`](../crates/fhe/src/bfv/noise/bound.rs) implements the numbers
   `NoiseBound` stores, `mantissa * 2^exponent` with a 64-bit mantissa, and one
   function per rule. Each is proved never to return less than the exact bound
@@ -133,7 +155,14 @@ and run with the other Verus proofs (see [README.md](README.md)).
   coefficient to within `1/2` and `1` of the exact quotient.
 * That relinearization and Galois keys encrypt `g_i P f`, where `g_i` are the
   digit weights and `f` is `s^2` or the image of `s`, with the errors of a
-  single secret key. Keys of the multiparty protocol are rejected for now.
+  single secret key, or for relinearization keys of several parties, that
+  they come from the multiparty protocol. `NoiseBound::relinearize` treats a
+  key of several parties as collective; use
+  `NoiseBound::relinearize_collective` for a collective key of one party.
+  Galois keys of several parties are rejected.
+* That the multiparty shares are computed as stated above, with flooding
+  noise uniform in `[-F, F)` and the other errors and ephemeral keys of at
+  most `2 variance`.
 
 Multiplication plans with a custom scaling or extended basis are not
 covered: `NoiseBound::multiply_with_plan` rejects them.
@@ -149,8 +178,12 @@ plans with the default scaling, including their prepared operands, which
 compute the same product. `Parameters::supported_depth` counts the squarings
 with relinearization that the bound allows.
 
-Planned: the product accumulator, which rounds a sum of products once, and
-the multiparty protocols.
+The product accumulator, the collective relinearization key and the
+aggregation of decryption and key switching shares are covered too, and
+`NoiseFlooding` takes a `NoiseBound`.
+
+Not covered: Galois keys of several parties, and multiplication plans with a
+custom scaling or extended basis.
 
 ## Depth
 

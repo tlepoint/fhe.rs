@@ -192,6 +192,7 @@ impl Aggregate<DecryptionShare> for Plaintext {
 
 #[cfg(test)]
 mod tests {
+    use crate::bfv::evaluation::NoiseBound;
     use std::sync::Arc;
 
     use rand::rng;
@@ -251,11 +252,8 @@ mod tests {
                     .unwrap();
                     let ct = Arc::new(public_key.encrypt(&pt1, &mut rng).unwrap());
 
-                    let bound =
-                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
-                            .unwrap();
-                    let flooding =
-                        NoiseFlooding::new(&par, level, NUM_PARTIES, &bound, SECURITY).unwrap();
+                    let bound = NoiseBound::fresh_public_key(&par, level, NUM_PARTIES).unwrap();
+                    let flooding = NoiseFlooding::new(&bound, NUM_PARTIES, SECURITY).unwrap();
 
                     // Parties perform a collective decryption
                     let decryption_shares = parties
@@ -313,11 +311,8 @@ mod tests {
                             PublicKeyShare::new(&sk_share, crp.clone(), &mut rng).unwrap();
                         out_parties.push(Party { sk_share, pk_share })
                     }
-                    let bound =
-                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
-                            .unwrap();
-                    let flooding =
-                        NoiseFlooding::new(&par, level, NUM_PARTIES, &bound, SECURITY).unwrap();
+                    let bound = NoiseBound::fresh_public_key(&par, level, NUM_PARTIES).unwrap();
+                    let flooding = NoiseFlooding::new(&bound, NUM_PARTIES, SECURITY).unwrap();
                     let ct2 = parties
                         .iter()
                         .zip(out_parties.iter())
@@ -335,14 +330,9 @@ mod tests {
                     let ct2 = Arc::new(ct2);
 
                     // The second protocol must flood the noise added by the first
-                    let flooding = NoiseFlooding::new(
-                        &par,
-                        level,
-                        NUM_PARTIES,
-                        &flooding.output_noise_bound(),
-                        SECURITY,
-                    )
-                    .unwrap();
+                    let flooding =
+                        NoiseFlooding::new(flooding.output_noise_bound(), NUM_PARTIES, SECURITY)
+                            .unwrap();
                     // The second set of parties then does a collective decryption
                     let pt2: Plaintext = out_parties
                         .iter()
@@ -402,17 +392,10 @@ mod tests {
                     let ct = Arc::new(ct_a.add(&ct_b).unwrap());
 
                     // Adding ciphertexts adds their noise, plus a rounding error of one
-                    let bound =
-                        NoiseFlooding::fresh_ciphertext_noise_bound(&par, level, NUM_PARTIES)
+                    let bound = NoiseBound::fresh_public_key(&par, level, NUM_PARTIES).unwrap();
+                    let flooding =
+                        NoiseFlooding::new(&bound.add(&bound).unwrap(), NUM_PARTIES, SECURITY)
                             .unwrap();
-                    let flooding = NoiseFlooding::new(
-                        &par,
-                        level,
-                        NUM_PARTIES,
-                        &(bound * 2u32 + 1u32),
-                        SECURITY,
-                    )
-                    .unwrap();
 
                     // Parties perform a collective decryption
                     let pt: Plaintext = parties

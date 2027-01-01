@@ -1,7 +1,8 @@
 use super::{NoiseBound, UpperBound, from_biguint, to_biguint};
 use crate::Error;
 use crate::bfv::evaluation::{
-    EvaluationKey, MultiplicationPlan, MultiplicationScaling, RelinearizationKey,
+    CiphertextProductAccumulator, EvaluationKey, MultiplicationPlan, MultiplicationScaling,
+    RelinearizationKey,
 };
 use crate::bfv::{Ciphertext, Encoding, Parameters, Plaintext, PublicKey, SecretKey};
 use crate::error::NoiseBoundError;
@@ -776,10 +777,10 @@ fn rejects_unsupported_operations() {
     let pt = Plaintext::zero(&par, 0).unwrap();
     assert_eq!(product.multiply_plaintext(&pt), parts(2, 3));
 
-    // Keys of the multiparty protocol are not covered yet.
+    // Galois keys of several parties are not covered.
     let collective = NoiseBound::fresh_public_key(&par, 0, 2).unwrap();
     assert_eq!(
-        collective.square().unwrap().relinearize(&rk),
+        collective.rotate_rows(&ek),
         Err(Error::NoiseBound(NoiseBoundError::MultipartyKeySwitching))
     );
     assert!(collective.add(&fresh).is_err());
@@ -1055,4 +1056,57 @@ fn supported_depth_follows_the_bound() {
         let next = bound.square().and_then(|b| b.relinearize(&rk));
         assert!(next.map_or(true, |b| !b.is_decryptable().unwrap()));
     }
+}
+
+#[test]
+fn accumulated_products_stay_below_the_bound() {
+    for degree in [16usize, 1024] {
+        let mut rng = StdRng::seed_from_u64(16);
+        let par = Parameters::test_parameters(4, degree);
+        let t = t_of(&par);
+        let sk = SecretKey::generate(&par, &mut rng);
+        let pk = PublicKey::from_secret_key(&sk, &mut rng);
+        let rk = RelinearizationKey::new(&sk, &mut rng).unwrap();
+        let pairs: Vec<(Tracked, Tracked)> = (0..4)
+            .map(|i| {
+                (
+                    encrypt_at_level(&par, &sk, &pk, 0, i % 2 == 0, &mut rng),
+                    encrypt_at_level(&par, &sk, &pk, 0, true, &mut rng),
+                )
+            })
+            .collect();
+        let mut acc = CiphertextProductAccumulator::new(&par, 0).unwrap();
+        let mut m = vec![0u64; degree];
+        for (a, b) in &pairs {
+            acc.add_product(&a.ct, &b.ct).unwrap();
+            m = add_messages(&m, &mul_messages(&a.m, &b.m, t), t);
+        }
+        let bounds: Vec<(NoiseBound, NoiseBound)> = pairs
+            .iter()
+            .map(|(a, b)| (a.bound.clone(), b.bound.clone()))
+            .collect();
+        let sum = Tracked {
+            ct: acc.finish().unwrap(),
+            m,
+            bound: NoiseBound::accumulate_products(&bounds).unwrap(),
+        };
+        assert_eq!(sum.bound.parts(), 3);
+        sum.check(&sk);
+        sum.relinearize(&rk).check(&sk);
+        // One product is at least the bound of a single multiplication.
+        let single = NoiseBound::accumulate_products(&bounds[..1]).unwrap();
+        assert!(
+            single.infinity_bound() > bounds[0].0.multiply(&bounds[0].1).unwrap().infinity_bound()
+        );
+    }
+    let par = Parameters::test_parameters(4, 16);
+    assert!(matches!(
+        NoiseBound::accumulate_products(&[]),
+        Err(Error::DotProduct(_))
+    ));
+    let fresh = NoiseBound::fresh_secret_key(&par, 0).unwrap();
+    let other = NoiseBound::fresh_secret_key(&par, 1).unwrap();
+    assert!(
+        NoiseBound::accumulate_products(&[(fresh.clone(), fresh), (other.clone(), other)]).is_err()
+    );
 }

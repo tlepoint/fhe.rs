@@ -141,7 +141,7 @@ verification command there. This does not require files from the original checko
 
 The expected project results are `68 verified, 0 errors` for `fhe-util`,
 `537 verified, 0 errors` for `fhe-math` on macOS or an AVX2 target (`536`
-elsewhere), and `300 verified, 0 errors` for `fhe`. Counts include proof lemmas, local assertions, and loops, not
+elsewhere), and `333 verified, 0 errors` for `fhe`. Counts include proof lemmas, local assertions, and loops, not
 just API functions. The first run also checks the pinned `vstd` dependency.
 On x86 Linux, check both reducer implementations:
 

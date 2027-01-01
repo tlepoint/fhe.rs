@@ -218,6 +218,7 @@ pub proof fn ext_in_range(a: Seq<int>, n: int, e: int)
 }
 
 /// Any anti-periodic function is the extension of its first n values.
+#[verifier::rlimit(30)]
 pub proof fn ext_of_antiperiodic(p: spec_fn(int) -> int, n: int, e: int)
     requires n > 0, forall|i: int| #[trigger] p(i) == -p(i + n),
     ensures ext(Seq::new(n as nat, |k: int| p(k)), n, e) == p(e),

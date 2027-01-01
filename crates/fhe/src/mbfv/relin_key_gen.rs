@@ -422,6 +422,7 @@ impl Aggregate<RelinKeyShare<R2>> for RelinearizationKey {
 
 #[cfg(test)]
 mod tests {
+    use crate::bfv::evaluation::NoiseBound;
     use std::sync::Arc;
 
     use rand::rng;
@@ -523,11 +524,13 @@ mod tests {
                     )
                     .unwrap();
                 assert!(noise <= 40);
+                let fresh = NoiseBound::fresh_public_key(&par, 0, NUM_PARTIES).unwrap();
+                let bound = fresh.multiply_with_plan(&fresh, &multiplicator).unwrap();
+                assert!(bound.is_decryptable().unwrap());
+                assert!(noise as u64 <= bound.infinity_bound().bits());
                 let flooding = NoiseFlooding::new(
-                    &par,
-                    ct.level(),
+                    &bound,
                     NUM_PARTIES,
-                    &(num_bigint::BigUint::from(1u32) << 40),
                     NoiseFlooding::MIN_STATISTICAL_SECURITY,
                 )
                 .unwrap();
